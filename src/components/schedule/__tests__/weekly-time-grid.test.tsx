@@ -7,7 +7,7 @@ import {
 } from "@/components/schedule/weekly-time-grid";
 import type { ScheduleEvent } from "@/lib/types";
 import { createProjectBoard } from "@/lib/project-boards";
-import { expandScheduleEvents } from "@/lib/recurrence";
+import { expandScheduleEvents, updateRecurrenceFuture } from "@/lib/recurrence";
 
 type WeeklyTimeGridProps = ComponentProps<typeof WeeklyTimeGrid>;
 
@@ -1066,6 +1066,41 @@ describe("WeeklyTimeGrid interactions", () => {
     expect(onUpdateEvent).toHaveBeenCalledWith("sleep__2026-07-27", expect.objectContaining({ date: "2026-07-27", endDate: "2026-07-29" }), { scope: "occurrence" });
   });
 
+  it("ends a future series after the requested count from the selected occurrence, including a date shift", () => {
+    const onUpdateEvent = vi.fn<WeeklyTimeGridProps["onUpdateEvent"]>();
+    const series: ScheduleEvent = {
+      ...scheduleEvent,
+      recurrence: { kind: "weekly", weekdays: [1, 2] },
+      exceptionDates: ["2026-08-03"],
+      recurrenceEndExclusive: "2026-08-04",
+    };
+    renderGrid({ events: [series], onUpdateEvent });
+
+    fireEvent.click(screen.getAllByRole("button", { name: `打开 ${series.title} 编辑窗口` })[1]);
+    const editor = within(screen.getByRole("dialog"));
+    fireEvent.click(editor.getByRole("button", { name: /循环行程设置/ }));
+    fireEvent.click(editor.getByRole("button", { name: "当天及未来" }));
+    fireEvent.click(editor.getByRole("button", { name: "按次数" }));
+    fireEvent.change(editor.getByRole("spinbutton", { name: "重复次数" }), { target: { value: "3" } });
+    expect(editor.getByText(/最后一次在 2026-08-10/)).toBeTruthy();
+
+    fireEvent.change(editor.getByLabelText("编辑行程开始日期"), { target: { value: "2026-07-29" } });
+    fireEvent.change(editor.getByLabelText("编辑行程结束日期"), { target: { value: "2026-07-29" } });
+    expect(editor.getByText(/最后一次在 2026-08-11/)).toBeTruthy();
+    fireEvent.click(editor.getByRole("button", { name: "保存修改" }));
+
+    expect(onUpdateEvent).toHaveBeenCalledExactlyOnceWith(
+      "event-1__2026-07-28",
+      expect.objectContaining({ date: "2026-07-29", recurrenceEndExclusive: "2026-08-12" }),
+      { scope: "future" },
+    );
+    const [occurrenceId, patch] = onUpdateEvent.mock.calls[0];
+    const next = updateRecurrenceFuture([series], occurrenceId, patch, "future-course");
+    expect(expandScheduleEvents(next, "2026-07-27", "2026-08-19").map(({ date }) => date)).toEqual([
+      "2026-07-27", "2026-07-29", "2026-08-05", "2026-08-11",
+    ]);
+  });
+
   it("moves an overnight recurring occurrence to the following morning", () => {
     const onUpdateEvent = vi.fn<WeeklyTimeGridProps["onUpdateEvent"]>();
     renderGrid({ events: [{ ...scheduleEvent, id: "sleep", title: "睡眠", date: "2026-07-27", startHour: 22, endHour: 6, recurrence: { kind: "daily" } }], onUpdateEvent });
@@ -1422,6 +1457,36 @@ describe("WeeklyTimeGrid interactions", () => {
     expect(event).toMatchObject({ date: "2026-07-28", startHour: 10, recurrence: { kind: "weekly", weekdays: [2] }, recurrenceEndExclusive: "2026-09-02" });
     expect(expandScheduleEvents([event], "2026-07-27", "2026-09-15").map(({ date }) => date)).toEqual([
       "2026-07-28", "2026-08-04", "2026-08-11", "2026-08-18", "2026-08-25", "2026-09-01",
+    ]);
+  });
+
+  it("creates six Tuesday classes by count and skips the exception date", async () => {
+    const onCreateEvent = vi.fn<WeeklyTimeGridProps["onCreateEvent"]>();
+    const { rerenderGrid } = renderGrid();
+    rerenderGrid({ onCreateEvent });
+    fireEvent.click(screen.getByRole("button", { name: "2026-07-28 10:00 新建日程" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("标题"), { target: { value: "地学前沿" } });
+    fireEvent.click(dialog.getByRole("switch", { name: "循环行程" }));
+    fireEvent.click(dialog.getByRole("combobox", { name: "重复方式" }));
+    const weekly = await screen.findByRole("option", { name: "每周指定星期" });
+    fireEvent.mouseMove(weekly);
+    fireEvent.click(weekly);
+    fireEvent.change(dialog.getByLabelText("例外日期"), { target: { value: "2026-08-11" } });
+    fireEvent.click(dialog.getByRole("button", { name: "按次数" }));
+    const count = dialog.getByRole("spinbutton", { name: "重复次数" });
+    fireEvent.change(count, { target: { value: "0" } });
+    fireEvent.click(dialog.getByRole("button", { name: "创建行程" }));
+    expect(onCreateEvent).not.toHaveBeenCalled();
+
+    fireEvent.change(count, { target: { value: "6" } });
+    expect(dialog.getByText(/最后一次在 2026-09-08/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "创建行程" }));
+    expect(onCreateEvent).toHaveBeenCalledTimes(1);
+    const event = onCreateEvent.mock.calls[0][0];
+    expect(event).toMatchObject({ date: "2026-07-28", startHour: 10, recurrence: { kind: "weekly", weekdays: [2] }, recurrenceEndExclusive: "2026-09-09" });
+    expect(expandScheduleEvents([event], "2026-07-27", "2026-09-15").map(({ date }) => date)).toEqual([
+      "2026-07-28", "2026-08-04", "2026-08-18", "2026-08-25", "2026-09-01", "2026-09-08",
     ]);
   });
 

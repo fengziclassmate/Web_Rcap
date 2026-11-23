@@ -179,6 +179,34 @@ function maxDateStr(a: string, b: string): string {
   return a > b ? a : b;
 }
 
+function matchesRecurrenceDay(rule: RecurrenceConfig, date: Date) {
+  return rule.kind === "daily" || (rule.kind === "weekly" && Boolean(rule.weekdays?.includes(date.getDay())));
+}
+
+export const maxRecurrenceCount = 999;
+
+export function getLastRecurrenceDate(startDate: string, rule: RecurrenceConfig, exceptionDates: string[], count: number): string | null {
+  if (!Number.isInteger(count) || count < 1 || count > maxRecurrenceCount) return null;
+  if (rule.kind === "weekly" && !rule.weekdays?.some((day) => Number.isInteger(day) && day >= 0 && day <= 6)) return null;
+  if (!ISO_DATE.test(startDate)) return null;
+
+  let date = parseISODateLocal(startDate);
+  if (formatISODateLocal(date) !== startDate) return null;
+  const exceptions = new Set(exceptionDates);
+  let remaining = count;
+  // The stored exclusive cutoff also needs to fit the four-digit ISO date format.
+  const latestCutoff = new Date(9999, 11, 31);
+  while (date < latestCutoff) {
+    const occurrenceDate = formatISODateLocal(date);
+    if (matchesRecurrenceDay(rule, date) && !exceptions.has(occurrenceDate)) {
+      remaining -= 1;
+      if (remaining === 0) return occurrenceDate;
+    }
+    date = addDays(date, 1);
+  }
+  return null;
+}
+
 function enumerateOccurrenceDates(
   master: ExpandableScheduleEvent,
   rangeStartStr: string,
@@ -197,16 +225,7 @@ function enumerateOccurrenceDates(
     if (master.recurrenceEndExclusive && d >= master.recurrenceEndExclusive) {
       break;
     }
-    if (d >= anchor) {
-      if (rule.kind === "daily") {
-        result.push(d);
-      } else if (rule.kind === "weekly") {
-        const wd = cur.getDay();
-        if (rule.weekdays?.includes(wd)) {
-          result.push(d);
-        }
-      }
-    }
+    if (d >= anchor && matchesRecurrenceDay(rule, cur)) result.push(d);
     cur = addDays(cur, 1);
   }
   return result;

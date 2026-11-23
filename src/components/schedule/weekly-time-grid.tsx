@@ -104,6 +104,8 @@ import type {
 } from "@/lib/categories";
 import {
   expandScheduleEvents,
+  getLastRecurrenceDate,
+  maxRecurrenceCount,
   parseExceptionDateList,
   parseSyntheticEventId,
   WEEKDAY_SHORT_LABEL,
@@ -575,6 +577,7 @@ export function WeeklyTimeGrid({
   const [editDetailsOpen, setEditDetailsOpen] = useState(false);
   const [editScope, setEditScope] = useState<"occurrence" | "future">("occurrence");
   const [editRecurrenceEndDraft, setEditRecurrenceEndDraft] = useState<string | null>(null);
+  const [editRecurrenceCount, setEditRecurrenceCount] = useState<string | null>(null);
   const draggingEventIdRef = useRef<string | null>(null);
   const draggingSegmentDateRef = useRef<string | null>(null);
   const dragGrabRef = useRef<{ segmentId: string; offsetHour: number } | null>(null);
@@ -673,12 +676,14 @@ export function WeeklyTimeGrid({
     weekdays: number[];
     exceptionText: string;
     endDate: string;
+    endCount: string | null;
   }>({
     enabled: false,
     kind: "daily",
     weekdays: [],
     exceptionText: "",
     endDate: "",
+    endCount: null,
   });
   const [editRecurrenceOpen, setEditRecurrenceOpen] = useState(false);
 
@@ -930,19 +935,31 @@ export function WeeklyTimeGrid({
     [editingEventId, expandedEvents],
   );
   const selectedOccurrence = selectedEvent ? parseSyntheticEventId(selectedEvent.id) : null;
-  const seriesEndExclusive = selectedOccurrence
-    ? events.find((event) => event.id === selectedOccurrence.masterId)?.recurrenceEndExclusive
-    : null;
+  const selectedSeries = selectedOccurrence && events.find((event) => event.id === selectedOccurrence.masterId);
+  const editRecurrenceShift = editScope === "future" && selectedOccurrence && isMatch(editStartDate, "yyyy-MM-dd")
+    ? differenceInCalendarDays(
+      parse(editStartDate, "yyyy-MM-dd", new Date()),
+      parse(selectedOccurrence.occurrenceDate, "yyyy-MM-dd", new Date()),
+    )
+    : 0;
+  const seriesEndExclusive = selectedSeries?.recurrenceEndExclusive;
   let seriesEndDate = "";
   if (seriesEndExclusive && isMatch(seriesEndExclusive, "yyyy-MM-dd")) {
-    const shift = editScope === "future" && selectedOccurrence && isMatch(editStartDate, "yyyy-MM-dd")
-      ? differenceInCalendarDays(
-        parse(editStartDate, "yyyy-MM-dd", new Date()),
-        parse(selectedOccurrence.occurrenceDate, "yyyy-MM-dd", new Date()),
-      )
-      : 0;
-    seriesEndDate = format(addDays(parse(seriesEndExclusive, "yyyy-MM-dd", new Date()), shift - 1), "yyyy-MM-dd");
+    seriesEndDate = format(
+      addDays(parse(seriesEndExclusive, "yyyy-MM-dd", new Date()), editRecurrenceShift - 1),
+      "yyyy-MM-dd",
+    );
   }
+  const createLastOccurrenceDate = createDialogOpen && selectedCell && createRecurrence.enabled && createRecurrence.endCount !== null
+    ? getLastRecurrenceDate(selectedCell.date, createRecurrence, parseExceptionDateList(createRecurrence.exceptionText), Number(createRecurrence.endCount))
+    : null;
+  const editLastOccurrenceBeforeShift = editScope === "future" && selectedOccurrence && selectedSeries?.recurrence && editRecurrenceCount !== null
+    ? getLastRecurrenceDate(selectedOccurrence.occurrenceDate, selectedSeries.recurrence, selectedSeries.exceptionDates ?? [], Number(editRecurrenceCount))
+    : null;
+  // Moving a series shifts its weekdays and exception dates by the same offset.
+  const editLastOccurrenceDate = editLastOccurrenceBeforeShift
+    ? format(addDays(parse(editLastOccurrenceBeforeShift, "yyyy-MM-dd", new Date()), editRecurrenceShift), "yyyy-MM-dd")
+    : null;
   const defaultCreateDate = timelineDateKeys.has(todayIso) ? todayIso : format(timelineDates[0], "yyyy-MM-dd");
   const rangeLabel = relativeAnchor
     ? timelineDates.filter((_, index) => index === 0 || index === timelineDates.length - 1).map((date) => format(date, "yyyy/MM/dd")).join(" - ")
@@ -1094,6 +1111,7 @@ export function WeeklyTimeGrid({
       weekdays: [day.getDay()],
       exceptionText: "",
       endDate: "",
+      endCount: null,
     });
     setCreateDetailsOpen(false);
     setCreateDialogOpen(true);
@@ -1260,6 +1278,7 @@ export function WeeklyTimeGrid({
     setEditRecurrenceOpen(false);
     setEditScope("occurrence");
     setEditRecurrenceEndDraft(null);
+    setEditRecurrenceCount(null);
     setEditForm({
       title: event.title,
       startHour: event.startHour,
@@ -1312,7 +1331,11 @@ export function WeeklyTimeGrid({
       toast.error("每周重复至少要选择一个星期。");
       return;
     }
-    const recurrenceEnd = createRecurrence.endDate;
+    const recurrenceEnd = createRecurrence.endCount === null ? createRecurrence.endDate : createLastOccurrenceDate;
+    if (createRecurrence.enabled && createRecurrence.endCount !== null && !recurrenceEnd) {
+      toast.error(`请输入 1–${maxRecurrenceCount} 的整数作为重复次数`);
+      return;
+    }
     if (createRecurrence.enabled && recurrenceEnd && (!isMatch(recurrenceEnd, "yyyy-MM-dd") || recurrenceEnd < selectedCell.date)) {
       toast.error("循环结束日期不能早于行程开始日期");
       return;
@@ -1352,7 +1375,7 @@ export function WeeklyTimeGrid({
             : { kind: "weekly", weekdays: weekdays ?? [] },
         exceptionDates: parseExceptionDateList(createRecurrence.exceptionText),
         recurrenceOverrides: {},
-        recurrenceEndExclusive: toRecurrenceEndExclusive(recurrenceEnd),
+        recurrenceEndExclusive: toRecurrenceEndExclusive(recurrenceEnd ?? ""),
       });
     } else {
       onCreateEvent(baseEvent);
@@ -1397,7 +1420,13 @@ export function WeeklyTimeGrid({
 
     const patch = buildEditPatch();
 
-    if (selectedOccurrence && editScope === "future" && editRecurrenceEndDraft !== null) {
+    if (selectedOccurrence && editScope === "future" && editRecurrenceCount !== null) {
+      if (!editLastOccurrenceDate) {
+        toast.error(`请输入 1–${maxRecurrenceCount} 的整数作为重复次数`);
+        return;
+      }
+      patch.recurrenceEndExclusive = toRecurrenceEndExclusive(editLastOccurrenceDate);
+    } else if (selectedOccurrence && editScope === "future" && editRecurrenceEndDraft !== null) {
       if (editRecurrenceEndDraft && (!isMatch(editRecurrenceEndDraft, "yyyy-MM-dd") || editRecurrenceEndDraft < editStartDate)) {
         toast.error("循环结束日期不能早于行程开始日期");
         return;
@@ -2570,7 +2599,7 @@ export function WeeklyTimeGrid({
                               }
                             >
                               <SelectTrigger aria-label="重复方式">
-                                <SelectValue />
+                                <SelectValue>{createRecurrence.kind === "daily" ? "每天" : "每周指定星期"}</SelectValue>
                               </SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="daily">每天</SelectItem>
@@ -2603,11 +2632,14 @@ export function WeeklyTimeGrid({
                               </div>
                             </div>
                           ) : null}
-                          <RecurrenceEndDateField
+                          <RecurrenceEndFields
                             id="create-recurrence-end-date"
                             value={createRecurrence.endDate}
                             min={selectedCell.date}
                             onChange={(endDate) => setCreateRecurrence((previous) => ({ ...previous, endDate }))}
+                            count={createRecurrence.endCount}
+                            onCountChange={(endCount) => setCreateRecurrence((previous) => ({ ...previous, endCount }))}
+                            lastOccurrenceDate={createLastOccurrenceDate}
                           />
                           <div className="space-y-2">
                             <Label htmlFor="create-exceptions">例外日期</Label>
@@ -2924,12 +2956,15 @@ export function WeeklyTimeGrid({
                           </Button>
                         </div>
                           </div>
-                          <RecurrenceEndDateField
+                          <RecurrenceEndFields
                             id="edit-recurrence-end-date"
                             value={editScope === "future" ? editRecurrenceEndDraft ?? seriesEndDate : seriesEndDate}
                             min={editStartDate}
                             disabled={editScope === "occurrence"}
                             onChange={setEditRecurrenceEndDraft}
+                            count={editScope === "future" ? editRecurrenceCount : null}
+                            onCountChange={setEditRecurrenceCount}
+                            lastOccurrenceDate={editLastOccurrenceDate}
                           />
                           <div className="space-y-2 border-t border-amber-200/80 pt-3">
                         <Label className="text-xs font-medium uppercase tracking-wide text-gray-600">删除</Label>
@@ -3560,34 +3595,63 @@ export function WeeklyTimeGrid({
   );
 }
 
-function RecurrenceEndDateField({ id, value, min, disabled, onChange }: {
+function RecurrenceEndFields({ id, value, min, disabled, onChange, count, onCountChange, lastOccurrenceDate }: {
   id: string;
   value: string;
   min: string;
   disabled?: boolean;
   onChange: (date: string) => void;
+  count: string | null;
+  onCountChange: (count: string | null) => void;
+  lastOccurrenceDate: string | null;
 }) {
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>循环结束日期</Label>
-      <div className="flex flex-wrap items-center gap-2">
+      {!disabled && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="循环结束方式">
+          <span className="text-xs font-medium">循环结束方式</span>
+          <Button type="button" size="sm" variant={count === null ? "secondary" : "outline"} aria-pressed={count === null} onClick={() => onCountChange(null)}>按日期</Button>
+          <Button type="button" size="sm" variant={count !== null ? "secondary" : "outline"} aria-pressed={count !== null} onClick={() => onCountChange(count ?? "")}>按次数</Button>
+        </div>
+      )}
+      {count !== null ? <>
+        <Label htmlFor={`${id}-count`}>重复次数</Label>
         <Input
-          id={id}
-          type="date"
-          value={value}
-          min={min}
-          disabled={disabled}
-          aria-describedby={`${id}-help`}
-          onChange={(event) => onChange(event.target.value)}
-          className="w-auto"
+          id={`${id}-count`}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={maxRecurrenceCount}
+          step={1}
+          value={count}
+          onChange={(event) => onCountChange(event.target.value)}
+          aria-describedby={`${id}-count-help`}
+          className="w-24"
         />
-        {value && !disabled && (
-          <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")}>设为不限期</Button>
-        )}
-      </div>
-      <p id={`${id}-help`} className="text-xs text-gray-600">
-        {disabled ? "选择「当天及未来」可修改循环结束日期。" : "留空则不限期，结束当天仍按规则重复。"}
-      </p>
+        <p id={`${id}-count-help`} aria-live="polite" className="text-xs text-gray-600">
+          {lastOccurrenceDate ? `最后一次在 ${lastOccurrenceDate}，例外日期不计入次数。` : `请输入 1–${maxRecurrenceCount} 的整数，例外日期不计入次数。`}
+        </p>
+      </> : <>
+        <Label htmlFor={id}>循环结束日期</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id={id}
+            type="date"
+            value={value}
+            min={min}
+            disabled={disabled}
+            aria-describedby={`${id}-help`}
+            onChange={(event) => onChange(event.target.value)}
+            className="w-auto"
+          />
+          {value && !disabled && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")}>设为不限期</Button>
+          )}
+        </div>
+        <p id={`${id}-help`} className="text-xs text-gray-600">
+          {disabled ? "选择「当天及未来」可修改循环结束设置。" : "留空则不限期，结束当天仍按规则重复。"}
+        </p>
+      </>}
     </div>
   );
 }
