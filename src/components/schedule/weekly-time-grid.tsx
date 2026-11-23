@@ -4,7 +4,7 @@ import { useAccountId } from "@/components/account-scope";
 
 import React, { useEffectEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { addDays, differenceInCalendarDays, format, parse } from "date-fns";
+import { addDays, differenceInCalendarDays, format, isMatch, parse, startOfWeek } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import {
   Check,
@@ -39,7 +39,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { EventTag, ScheduleEvent } from "@/lib/types";
+import type { EventTag, ScheduleEvent, WeekDateRange } from "@/lib/types";
 import type { ProjectBoard, ProjectTaskLink } from "@/lib/project-boards";
 import { resolveProjectTask } from "@/lib/project-schedule";
 import { ProjectTaskPicker } from "@/components/projects/project-task-picker";
@@ -215,6 +215,9 @@ type WeeklyTimeGridProps = {
   timeGranularity?: TimeGranularity;
   visibleWeekdays?: number[];
   onVisibleWeekdaysChange?: (weekdays: number[]) => void;
+  weekDateRange?: WeekDateRange | null;
+  weekRangeAnchor?: Date | null;
+  onWeekDateRangeChange?: (range: WeekDateRange | null) => void;
 };
 
 type ContextMenuState = {
@@ -515,6 +518,11 @@ function buildRequirementLines(value: string) {
     .filter(Boolean);
 }
 
+/** 结束日期为最后允许发生的日期，存储层使用排他边界。 */
+function toRecurrenceEndExclusive(date: string): string | null {
+  return date ? format(addDays(parse(date, "yyyy-MM-dd", new Date()), 1), "yyyy-MM-dd") : null;
+}
+
 export function WeeklyTimeGrid({
   createRequested,
   onCreateRequestHandled,
@@ -548,6 +556,9 @@ export function WeeklyTimeGrid({
   timeGranularity = 60,
   visibleWeekdays = allWeekdays,
   onVisibleWeekdaysChange,
+  weekDateRange,
+  weekRangeAnchor,
+  onWeekDateRangeChange,
 }: WeeklyTimeGridProps) {
   const userId = useAccountId();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -563,6 +574,7 @@ export function WeeklyTimeGrid({
   const [editForm, setEditForm] = useState<EventFormState>(defaultForm);
   const [editDetailsOpen, setEditDetailsOpen] = useState(false);
   const [editScope, setEditScope] = useState<"occurrence" | "future">("occurrence");
+  const [editRecurrenceEndDraft, setEditRecurrenceEndDraft] = useState<string | null>(null);
   const draggingEventIdRef = useRef<string | null>(null);
   const draggingSegmentDateRef = useRef<string | null>(null);
   const dragGrabRef = useRef<{ segmentId: string; offsetHour: number } | null>(null);
@@ -660,11 +672,13 @@ export function WeeklyTimeGrid({
     kind: "daily" | "weekly";
     weekdays: number[];
     exceptionText: string;
+    endDate: string;
   }>({
     enabled: false,
     kind: "daily",
     weekdays: [],
     exceptionText: "",
+    endDate: "",
   });
   const [editRecurrenceOpen, setEditRecurrenceOpen] = useState(false);
 
@@ -685,15 +699,28 @@ export function WeeklyTimeGrid({
     saveScheduleTemplates(scheduleTemplates, userId);
   }, [scheduleTemplates, userId, savedScheduleTemplates]);
 
+  const [todayIso, setTodayIso] = useState("");
+  const relativeRange = viewMode === "week" ? weekDateRange : null;
+  const relativeAnchor = relativeRange
+    ? (weekRangeAnchor ? format(weekRangeAnchor, "yyyy-MM-dd") : todayIso)
+    : "";
   const displayDates = useMemo(() => {
     if (viewMode === "day") return [currentWeekStart];
     if (viewMode === "week") {
-      return Array.from({ length: 7 }, (_, index) => addDays(currentWeekStart, index));
+      const monday = relativeAnchor ? startOfWeek(parse(relativeAnchor, "yyyy-MM-dd", currentWeekStart), { weekStartsOn: 1 }) : currentWeekStart;
+      return Array.from({ length: 7 }, (_, index) => addDays(monday, index));
     }
     return Array.from({ length: 35 }, (_, index) => addDays(currentWeekStart, index));
-  }, [currentWeekStart, viewMode]);
-  const timelineDates = useMemo(() => viewMode === "week"
-    ? displayDates.filter((date) => visibleWeekdays.includes(date.getDay())) : displayDates, [displayDates, viewMode, visibleWeekdays]);
+  }, [currentWeekStart, relativeAnchor, viewMode]);
+  const timelineDates = useMemo(() => {
+    if (viewMode !== "week") return displayDates;
+    if (relativeRange && relativeAnchor) {
+      const { beforeDays, afterDays } = relativeRange;
+      const anchor = parse(relativeAnchor, "yyyy-MM-dd", currentWeekStart);
+      return Array.from({ length: beforeDays + 1 + afterDays }, (_, index) => addDays(anchor, index - beforeDays));
+    }
+    return displayDates.filter((date) => visibleWeekdays.includes(date.getDay()));
+  }, [currentWeekStart, displayDates, relativeAnchor, relativeRange, viewMode, visibleWeekdays]);
   const timelineDateKeys = useMemo(() => new Set(timelineDates.map((date) => format(date, "yyyy-MM-dd"))), [timelineDates]);
   const visibleDateRangeKey = useMemo(
     () => timelineDates.map((date) => format(date, "yyyy-MM-dd")).join("|"),
@@ -780,11 +807,15 @@ export function WeeklyTimeGrid({
   }, [displayDates, expenseSummaryRefreshKey, viewMode]);
 
   const expandedEvents = useMemo(() => {
-    if (displayDates.length === 0) return [] as ScheduleEvent[];
-    const first = format(addDays(displayDates[0], -2), "yyyy-MM-dd");
-    const last = format(addDays(displayDates[displayDates.length - 1], 1), "yyyy-MM-dd");
+    const timelineFirst = timelineDates[0];
+    const timelineLast = timelineDates[timelineDates.length - 1];
+    const calendarLast = displayDates[displayDates.length - 1];
+    const start = timelineFirst < displayDates[0] ? timelineFirst : displayDates[0];
+    const end = timelineLast > calendarLast ? timelineLast : calendarLast;
+    const first = format(addDays(start, -2), "yyyy-MM-dd");
+    const last = format(addDays(end, 1), "yyyy-MM-dd");
     return expandScheduleEvents(events, first, last) as ScheduleEvent[];
-  }, [displayDates, events]);
+  }, [displayDates, events, timelineDates]);
 
   const displayDateKeys = useMemo(
     () => new Set(displayDates.map((date) => format(date, "yyyy-MM-dd"))),
@@ -795,8 +826,8 @@ export function WeeklyTimeGrid({
     () =>
       expandedEvents
         .flatMap((event) => splitScheduleEventByDay(event))
-        .filter((segment) => displayDateKeys.has(segment.displayDate)),
-    [displayDateKeys, expandedEvents],
+        .filter((segment) => displayDateKeys.has(segment.displayDate) || timelineDateKeys.has(segment.displayDate)),
+    [displayDateKeys, expandedEvents, timelineDateKeys],
   );
   const visibleEventIds = useMemo(() => new Set(displayEventSegments.filter((event) => timelineDateKeys.has(event.displayDate)).map((event) => event.id)), [displayEventSegments, timelineDateKeys]);
   const selectedEventIds = useMemo(() => eventSelection.rangeKey === visibleDateRangeKey
@@ -831,7 +862,7 @@ export function WeeklyTimeGrid({
       startHour: templateStartHour,
       endHour: templateEndHour,
       granularity: splitTemplateGranularity,
-      busyIntervals: displayEventSegments.map((event) => ({
+      busyIntervals: displayEventSegments.filter((event) => displayDateKeys.has(event.displayDate)).map((event) => ({
         date: event.displayDate,
         startHour: event.startHour,
         endHour: event.endHour,
@@ -839,6 +870,7 @@ export function WeeklyTimeGrid({
     });
   }, [
     displayDates,
+    displayDateKeys,
     displayEventSegments,
     splitTemplateGranularity,
     templateEndHour,
@@ -853,7 +885,7 @@ export function WeeklyTimeGrid({
     const eventsByDate = new Map<string, TimelineEventSegment[]>();
     const resizingSource = resizePreview?.endDate ? expandedEvents.find((event) => event.id === resizePreview.eventId) : undefined;
     const visibleSegments = resizingSource && resizePreview
-      ? [...displayEventSegments.filter((event) => event.id !== resizingSource.id), ...splitScheduleEventByDay({ ...resizingSource, ...resizePreview }).filter((event) => displayDateKeys.has(event.displayDate))]
+      ? [...displayEventSegments.filter((event) => event.id !== resizingSource.id), ...splitScheduleEventByDay({ ...resizingSource, ...resizePreview }).filter((event) => timelineDateKeys.has(event.displayDate))]
       : displayEventSegments;
     visibleSegments.forEach((event) => {
       const dayEvents = eventsByDate.get(event.displayDate) ?? [];
@@ -871,7 +903,7 @@ export function WeeklyTimeGrid({
         completedCount: positionedEvents.filter((event) => event.isCompleted).length,
       };
     });
-  }, [timelineDates, displayDateKeys, displayEventSegments, expandedEvents, resizePreview, viewMode]);
+  }, [timelineDates, timelineDateKeys, displayEventSegments, expandedEvents, resizePreview, viewMode]);
 
   const dragPreviewSegments = useMemo(() => dragPreview.flatMap((event) => splitScheduleEventByDay(event)), [dragPreview]);
   const dragAnchorPreview = dragPreviewSegments.find((segment) => segment.id === dragPreview[0]?.id && timelineDateKeys.has(segment.displayDate));
@@ -897,8 +929,24 @@ export function WeeklyTimeGrid({
     () => expandedEvents.find((event) => event.id === editingEventId) ?? null,
     [editingEventId, expandedEvents],
   );
-  const [todayIso, setTodayIso] = useState("");
+  const selectedOccurrence = selectedEvent ? parseSyntheticEventId(selectedEvent.id) : null;
+  const seriesEndExclusive = selectedOccurrence
+    ? events.find((event) => event.id === selectedOccurrence.masterId)?.recurrenceEndExclusive
+    : null;
+  let seriesEndDate = "";
+  if (seriesEndExclusive && isMatch(seriesEndExclusive, "yyyy-MM-dd")) {
+    const shift = editScope === "future" && selectedOccurrence && isMatch(editStartDate, "yyyy-MM-dd")
+      ? differenceInCalendarDays(
+        parse(editStartDate, "yyyy-MM-dd", new Date()),
+        parse(selectedOccurrence.occurrenceDate, "yyyy-MM-dd", new Date()),
+      )
+      : 0;
+    seriesEndDate = format(addDays(parse(seriesEndExclusive, "yyyy-MM-dd", new Date()), shift - 1), "yyyy-MM-dd");
+  }
   const defaultCreateDate = timelineDateKeys.has(todayIso) ? todayIso : format(timelineDates[0], "yyyy-MM-dd");
+  const rangeLabel = relativeAnchor
+    ? timelineDates.filter((_, index) => index === 0 || index === timelineDates.length - 1).map((date) => format(date, "yyyy/MM/dd")).join(" - ")
+    : weekRange;
   useEffect(() => {
     let midnightTimer: ReturnType<typeof setTimeout>;
     const refreshToday = () => {
@@ -1045,6 +1093,7 @@ export function WeeklyTimeGrid({
       kind: "daily",
       weekdays: [day.getDay()],
       exceptionText: "",
+      endDate: "",
     });
     setCreateDetailsOpen(false);
     setCreateDialogOpen(true);
@@ -1210,6 +1259,7 @@ export function WeeklyTimeGrid({
     setEditDetailsOpen(false);
     setEditRecurrenceOpen(false);
     setEditScope("occurrence");
+    setEditRecurrenceEndDraft(null);
     setEditForm({
       title: event.title,
       startHour: event.startHour,
@@ -1262,6 +1312,11 @@ export function WeeklyTimeGrid({
       toast.error("每周重复至少要选择一个星期。");
       return;
     }
+    const recurrenceEnd = createRecurrence.endDate;
+    if (createRecurrence.enabled && recurrenceEnd && (!isMatch(recurrenceEnd, "yyyy-MM-dd") || recurrenceEnd < selectedCell.date)) {
+      toast.error("循环结束日期不能早于行程开始日期");
+      return;
+    }
 
     const linkedDailyTaskId = alsoCreateDailyTask && !createProjectTask
       ? onCreateDailyTask(createForm.title.trim(), selectedCell.date)
@@ -1297,7 +1352,7 @@ export function WeeklyTimeGrid({
             : { kind: "weekly", weekdays: weekdays ?? [] },
         exceptionDates: parseExceptionDateList(createRecurrence.exceptionText),
         recurrenceOverrides: {},
-        recurrenceEndExclusive: null,
+        recurrenceEndExclusive: toRecurrenceEndExclusive(recurrenceEnd),
       });
     } else {
       onCreateEvent(baseEvent);
@@ -1342,8 +1397,14 @@ export function WeeklyTimeGrid({
 
     const patch = buildEditPatch();
 
-    const parsed = parseSyntheticEventId(selectedEvent.id);
-    if (parsed) {
+    if (selectedOccurrence && editScope === "future" && editRecurrenceEndDraft !== null) {
+      if (editRecurrenceEndDraft && (!isMatch(editRecurrenceEndDraft, "yyyy-MM-dd") || editRecurrenceEndDraft < editStartDate)) {
+        toast.error("循环结束日期不能早于行程开始日期");
+        return;
+      }
+      patch.recurrenceEndExclusive = toRecurrenceEndExclusive(editRecurrenceEndDraft);
+    }
+    if (selectedOccurrence) {
       onUpdateEvent(selectedEvent.id, patch, {
         scope: editScope,
       });
@@ -1856,9 +1917,9 @@ export function WeeklyTimeGrid({
         <div className="shrink-0">
           <h2 className="flex items-center gap-1.5 text-base font-semibold tracking-tight text-gray-900">
             <Clock3 className="h-4 w-4 text-primary" />
-            {viewMode === "day" ? "日视图" : viewMode === "week" ? "周视图" : "月视图"}
+            {relativeRange ? "日期范围" : viewMode === "day" ? "日视图" : viewMode === "week" ? "周视图" : "月视图"}
           </h2>
-          <p className="mt-0.5 text-xs text-gray-600">{weekRange}</p>
+          <p className="mt-0.5 text-xs text-gray-600">{rangeLabel}</p>
         </div>
 
         <div className="min-w-0 flex-[1_1_28rem] overflow-x-auto">
@@ -1935,14 +1996,17 @@ export function WeeklyTimeGrid({
             </div>
           ) : null}
 
-          {viewMode === "week" && onVisibleWeekdaysChange && <WeekColumnPicker dates={displayDates} visibleWeekdays={visibleWeekdays} today={todayIso} onChange={onVisibleWeekdaysChange} />}
+          {viewMode === "week" && onVisibleWeekdaysChange && (
+            <WeekColumnPicker dates={displayDates} visibleWeekdays={visibleWeekdays} today={todayIso}
+              onChange={onVisibleWeekdaysChange} dateRange={weekDateRange} onDateRangeChange={onWeekDateRangeChange} />
+          )}
 
           {onToday && <Button type="button" variant="outline" size="sm" className="h-8 px-2.5 text-xs" onClick={onToday}>今天</Button>}
-          <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" aria-label={viewMode === "day" ? "前一天" : viewMode === "week" ? "前一周" : "前一月"} title="上一时段" onClick={onPrevWeek}>
+          <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" aria-label={relativeRange ? "上一日期范围" : viewMode === "day" ? "前一天" : viewMode === "week" ? "前一周" : "前一月"} title="上一时段" onClick={onPrevWeek}>
             <ChevronLeft className="h-3.5 w-3.5" />
 
           </Button>
-          <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" aria-label={viewMode === "day" ? "后一天" : viewMode === "week" ? "后一周" : "后一月"} title="下一时段" onClick={onNextWeek}>
+          <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" aria-label={relativeRange ? "下一日期范围" : viewMode === "day" ? "后一天" : viewMode === "week" ? "后一周" : "后一月"} title="下一时段" onClick={onNextWeek}>
 
             <ChevronRight className="h-3.5 w-3.5" />
           </Button>
@@ -2505,7 +2569,7 @@ export function WeeklyTimeGrid({
                                 }))
                               }
                             >
-                              <SelectTrigger>
+                              <SelectTrigger aria-label="重复方式">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -2539,6 +2603,12 @@ export function WeeklyTimeGrid({
                               </div>
                             </div>
                           ) : null}
+                          <RecurrenceEndDateField
+                            id="create-recurrence-end-date"
+                            value={createRecurrence.endDate}
+                            min={selectedCell.date}
+                            onChange={(endDate) => setCreateRecurrence((previous) => ({ ...previous, endDate }))}
+                          />
                           <div className="space-y-2">
                             <Label htmlFor="create-exceptions">例外日期</Label>
                             <Textarea
@@ -2854,6 +2924,13 @@ export function WeeklyTimeGrid({
                           </Button>
                         </div>
                           </div>
+                          <RecurrenceEndDateField
+                            id="edit-recurrence-end-date"
+                            value={editScope === "future" ? editRecurrenceEndDraft ?? seriesEndDate : seriesEndDate}
+                            min={editStartDate}
+                            disabled={editScope === "occurrence"}
+                            onChange={setEditRecurrenceEndDraft}
+                          />
                           <div className="space-y-2 border-t border-amber-200/80 pt-3">
                         <Label className="text-xs font-medium uppercase tracking-wide text-gray-600">删除</Label>
                         <div className="flex flex-wrap gap-2">
@@ -3480,6 +3557,38 @@ export function WeeklyTimeGrid({
         ) : null}
       </div>
     </section>
+  );
+}
+
+function RecurrenceEndDateField({ id, value, min, disabled, onChange }: {
+  id: string;
+  value: string;
+  min: string;
+  disabled?: boolean;
+  onChange: (date: string) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>循环结束日期</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={id}
+          type="date"
+          value={value}
+          min={min}
+          disabled={disabled}
+          aria-describedby={`${id}-help`}
+          onChange={(event) => onChange(event.target.value)}
+          className="w-auto"
+        />
+        {value && !disabled && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")}>设为不限期</Button>
+        )}
+      </div>
+      <p id={`${id}-help`} className="text-xs text-gray-600">
+        {disabled ? "选择「当天及未来」可修改循环结束日期。" : "留空则不限期，结束当天仍按规则重复。"}
+      </p>
+    </div>
   );
 }
 

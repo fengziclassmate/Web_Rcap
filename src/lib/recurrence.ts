@@ -145,7 +145,9 @@ export function updateRecurrenceFuture<T extends ExpandableScheduleEvent>(
       recurrence: event.recurrence.kind === "weekly" && shift ? { ...event.recurrence, weekdays: (event.recurrence.weekdays?.length ? event.recurrence.weekdays : [parseISODateLocal(event.date).getDay()]).map((day) => ((day + shift) % 7 + 7) % 7).sort((a, b) => a - b) } : event.recurrence,
       exceptionDates: futureExceptions,
       recurrenceOverrides: futureOverrides,
-      recurrenceEndExclusive: event.recurrenceEndExclusive ? shifted(event.recurrenceEndExclusive) : event.recurrenceEndExclusive,
+      recurrenceEndExclusive: patch.recurrenceEndExclusive !== undefined
+        ? patch.recurrenceEndExclusive
+        : event.recurrenceEndExclusive && shifted(event.recurrenceEndExclusive),
     } as T;
 
     if (splitDate === event.date) return nextFutureSeries;

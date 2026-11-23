@@ -16,6 +16,17 @@ describe("rescheduling recurring dates", () => {
     const next = updateRecurrenceFuture([weekly], "sleep__2026-07-29", { date: "2026-07-30", startHour: 2, endHour: 8 }, "new-series");
     expect(next[1]).toMatchObject({ recurrence: { kind: "weekly", weekdays: [2, 4, 6] }, exceptionDates: ["2026-08-01"], recurrenceOverrides: { "2026-08-04": { notes: "保留备注" } }, recurrenceEndExclusive: "2026-08-11" });
   });
+  it.each(["2026-07-31", null])("honors the edited cutoff %s when shifting future occurrences", (recurrenceEndExclusive) => {
+    const series = { ...sleep, recurrenceEndExclusive: "2026-08-10", exceptionDates: ["2026-07-29"], recurrenceOverrides: { "2026-07-30": { notes: "保留备注" } } };
+    const next = updateRecurrenceFuture<ScheduleEvent>([series], "sleep__2026-07-28", {
+      date: "2026-07-29", recurrenceEndExclusive,
+    }, "new-series");
+    expect(next[0]).toMatchObject({ date: "2026-07-27", recurrenceEndExclusive: "2026-07-28" });
+    expect(next[1]).toMatchObject({ recurrenceEndExclusive, exceptionDates: ["2026-07-30"], recurrenceOverrides: { "2026-07-31": { notes: "保留备注" } } });
+    expect(expandScheduleEvents(next, "2026-07-27", "2026-07-31").map(({ date }) => date)).toEqual(
+      recurrenceEndExclusive ? ["2026-07-27", "2026-07-29"] : ["2026-07-27", "2026-07-29", "2026-07-31"],
+    );
+  });
   it("keeps a recurring multi-day end date relative to each occurrence", () => {
     const events = expandScheduleEvents([{ ...sleep, date: "2026-07-27", endDate: "2026-07-29" }], "2026-07-30", "2026-07-31");
     expect(events.map((event) => event.endDate)).toEqual(["2026-08-01", "2026-08-02"]);

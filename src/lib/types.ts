@@ -141,12 +141,14 @@ export type FootprintItem = {
 };
 
 export type DesktopAppearance = { backgroundOpacity: number; cardOpacity: number };
+export type WeekDateRange = { beforeDays: number; afterDays: number };
 
 export type DashboardUiPreferences = {
   desktopAppearance?: DesktopAppearance;
   taskConsoleCollapsed: boolean;
   taskConsolePosition: "right" | "bottom";
   visibleWeekdays: number[];
+  weekDateRange: WeekDateRange | null;
   confirmDangerousActions: boolean;
   scheduleTemplates?: import("./schedule-templates").ScheduleTemplate[];
   dashboardSectionOrder?: import("./dashboard-sections").DashboardSectionId[];

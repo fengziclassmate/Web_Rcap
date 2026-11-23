@@ -7,6 +7,7 @@ import {
 } from "@/components/schedule/weekly-time-grid";
 import type { ScheduleEvent } from "@/lib/types";
 import { createProjectBoard } from "@/lib/project-boards";
+import { expandScheduleEvents } from "@/lib/recurrence";
 
 type WeeklyTimeGridProps = ComponentProps<typeof WeeklyTimeGrid>;
 
@@ -169,6 +170,38 @@ function marqueeSelectAll(container: HTMLElement) {
 }
 
 describe("WeeklyTimeGrid interactions", () => {
+  it("shows a cross-year date range and expands recurring events outside the anchor week", () => {
+    const events = [{
+      ...scheduleEvent,
+      id: "course",
+      date: "2026-12-28",
+      recurrence: { kind: "weekly" as const, weekdays: [1] },
+      recurrenceEndExclusive: "2027-01-05",
+    }];
+    const { container, rerenderGrid } = renderGrid({ events });
+    rerenderGrid({
+      currentWeekStart: new Date(2026, 11, 28),
+      visibleWeekdays: [2],
+      weekDateRange: { beforeDays: 1, afterDays: 7 },
+      weekRangeAnchor: new Date(2026, 11, 31),
+    });
+    expect(screen.getByText("2026/12/30 - 2027/01/07")).toBeTruthy();
+    expect(container.querySelectorAll("[data-day-header]")).toHaveLength(9);
+    expect(container.querySelector('[data-timeline-date="2027-01-04"] [data-schedule-event-id="course__2027-01-04"]')).toBeTruthy();
+    expect(container.querySelector('[data-timeline-date="2026-12-28"]')).toBeNull();
+    rerenderGrid({ currentWeekStart: new Date(2026, 11, 28), visibleWeekdays: [2], weekDateRange: null });
+    expect([...container.querySelectorAll("[data-day-header]")].map((header) => header.getAttribute("data-day-header"))).toEqual(["2026-12-29"]);
+  });
+
+  it("allows zero days on both sides without affecting the day view", () => {
+    const { container, rerenderGrid } = renderGrid();
+    const range = { weekDateRange: { beforeDays: 0, afterDays: 0 }, weekRangeAnchor: new Date(2027, 0, 1) };
+    rerenderGrid(range);
+    expect([...container.querySelectorAll("[data-day-header]")].map((header) => header.getAttribute("data-day-header"))).toEqual(["2027-01-01"]);
+    rerenderGrid({ ...range, viewMode: "day" });
+    expect(container.querySelector('[data-timeline-date="2026-07-27"]')).toBeTruthy();
+  });
+
   it.each([true, false])("applies context completion=%s to a marquee selection without reversing mixed states", (completed) => {
     const onUpdateEvent = vi.fn();
     const events = [
@@ -989,6 +1022,41 @@ describe("WeeklyTimeGrid interactions", () => {
     );
   });
 
+  it.each([
+    ["设定结束日期", "2026-08-02", "future", "2026-08-03"],
+    ["设为不限期", "", "future", null],
+    ["保存单次时忽略结束日期草稿", "2026-08-02", "occurrence", undefined],
+  ] as const)("%s时应用正确的循环结束范围", (_label, newEndDate, scope, expectedCutoff) => {
+    const onUpdateEvent = vi.fn<WeeklyTimeGridProps["onUpdateEvent"]>();
+    renderGrid({
+      events: [{ ...scheduleEvent, recurrence: { kind: "daily" }, recurrenceEndExclusive: "2026-08-05" }],
+      onUpdateEvent,
+    });
+
+    fireEvent.click(screen.getAllByRole("button", { name: `打开 ${scheduleEvent.title} 编辑窗口` })[1]);
+    const editor = within(screen.getByRole("dialog"));
+    fireEvent.click(editor.getByRole("button", { name: /循环行程设置/ }));
+    const endDate = editor.getByLabelText<HTMLInputElement>("循环结束日期");
+    expect(endDate.value).toBe("2026-08-04");
+    expect(endDate.disabled).toBe(true);
+
+    fireEvent.click(editor.getByRole("button", { name: "当天及未来" }));
+    fireEvent.change(endDate, { target: { value: "2026-07-27" } });
+    fireEvent.click(editor.getByRole("button", { name: "保存修改" }));
+    expect(onUpdateEvent).not.toHaveBeenCalled();
+
+    if (newEndDate) fireEvent.change(endDate, { target: { value: newEndDate } });
+    else fireEvent.click(editor.getByRole("button", { name: "设为不限期" }));
+    if (scope === "occurrence") fireEvent.click(editor.getByRole("button", { name: "仅此日" }));
+    fireEvent.click(editor.getByRole("button", { name: "保存修改" }));
+    expect(onUpdateEvent).toHaveBeenCalledTimes(1);
+    const [id, patch, options] = onUpdateEvent.mock.calls[0];
+    expect(id).toBe("event-1__2026-07-28");
+    expect(options).toEqual({ scope });
+    if (expectedCutoff === undefined) expect(patch).not.toHaveProperty("recurrenceEndExclusive");
+    else expect(patch.recurrenceEndExclusive).toBe(expectedCutoff);
+  });
+
   it("retains the occurrence date when giving a recurring event an explicit multi-day end", () => {
     const onUpdateEvent = vi.fn<WeeklyTimeGridProps["onUpdateEvent"]>();
     renderGrid({ events: [{ ...scheduleEvent, id: "sleep", title: "跨日行程", date: "2026-07-27", startHour: 22, endHour: 6, recurrence: { kind: "daily" } }], onUpdateEvent });
@@ -1327,6 +1395,34 @@ describe("WeeklyTimeGrid interactions", () => {
     expect(
       Array.from(quickPick!.querySelectorAll("button")).map((button) => button.textContent),
     ).toEqual(["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"]);
+  });
+
+  it("creates the scheduled Tuesday for six weeks including the specified ending date", async () => {
+    const { rerenderGrid } = renderGrid();
+    const onCreateEvent = vi.fn<WeeklyTimeGridProps["onCreateEvent"]>();
+    rerenderGrid({ onCreateEvent });
+    fireEvent.click(screen.getByRole("button", { name: "2026-07-28 10:00 新建日程" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("标题"), { target: { value: "地学前沿" } });
+    fireEvent.click(dialog.getByRole("switch", { name: "循环行程" }));
+    fireEvent.click(dialog.getByRole("combobox", { name: "重复方式" }));
+    const weekly = await screen.findByRole("option", { name: "每周指定星期" });
+    fireEvent.mouseMove(weekly);
+    fireEvent.click(weekly);
+    const endDate = dialog.getByLabelText("循环结束日期");
+    expect(endDate.getAttribute("min")).toBe("2026-07-28");
+    fireEvent.change(endDate, { target: { value: "2026-07-27" } });
+    fireEvent.click(dialog.getByRole("button", { name: "创建行程" }));
+    expect(onCreateEvent).not.toHaveBeenCalled();
+
+    fireEvent.change(endDate, { target: { value: "2026-09-01" } });
+    fireEvent.click(dialog.getByRole("button", { name: "创建行程" }));
+    expect(onCreateEvent).toHaveBeenCalledTimes(1);
+    const event = onCreateEvent.mock.calls[0][0];
+    expect(event).toMatchObject({ date: "2026-07-28", startHour: 10, recurrence: { kind: "weekly", weekdays: [2] }, recurrenceEndExclusive: "2026-09-02" });
+    expect(expandScheduleEvents([event], "2026-07-27", "2026-09-15").map(({ date }) => date)).toEqual([
+      "2026-07-28", "2026-08-04", "2026-08-11", "2026-08-18", "2026-08-25", "2026-09-01",
+    ]);
   });
 
   it("keeps optional details folded and applies quick event templates", () => {

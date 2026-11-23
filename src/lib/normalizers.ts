@@ -1,4 +1,5 @@
 import { normalizeEventTag } from "@/lib/event-tags";
+import { maxWeekRangeDays } from "@/lib/date-utils";
 import { normalizeScheduleTemplates } from "./schedule-templates";
 import { normalizeProjectTaskLink } from "./project-schedule";
 import { getScheduleEventDurationHour } from "./schedule-layout";
@@ -28,6 +29,7 @@ export const defaultDashboardUiPreferences: DashboardUiPreferences = {
   taskConsoleCollapsed: false,
   taskConsolePosition: "right",
   visibleWeekdays: [1, 2, 3, 4, 5, 6, 0],
+  weekDateRange: null,
   confirmDangerousActions: true,
   dashboardSectionOrder: defaultDashboardSectionOrder,
   projectBoardsSectionOpen: true,
@@ -290,6 +292,9 @@ export function normalizeDashboardUiPreferences(payload: unknown): DashboardUiPr
   const value = payload as Partial<DashboardUiPreferences>;
   const appearance = value.desktopAppearance;
   const visibleWeekdays = [1, 2, 3, 4, 5, 6, 0].filter((day) => Array.isArray(value.visibleWeekdays) && value.visibleWeekdays.includes(day));
+  const range = value.weekDateRange;
+  const weekDateRange = range && [range.beforeDays, range.afterDays].every((days) => Number.isInteger(days) && days >= 0 && days <= maxWeekRangeDays)
+    ? { beforeDays: range.beforeDays, afterDays: range.afterDays } : null;
   // Only a single open panel represents a saved choice; older layouts opened all panels.
   const taskPanels = (["longTaskSectionOpen", "annualSectionOpen", "shoppingSectionOpen"] as const).filter((key) => value[key] === true);
   const utilityPanels = (["projectSectionOpen", "routineCheckinSectionOpen", "achievementSectionOpen", "footprintSectionOpen"] as const).filter((key) => value[key] === true);
@@ -298,6 +303,7 @@ export function normalizeDashboardUiPreferences(payload: unknown): DashboardUiPr
     taskConsoleCollapsed: value.taskConsoleCollapsed === true,
     taskConsolePosition: value.taskConsolePosition === "bottom" ? "bottom" : "right",
     visibleWeekdays: visibleWeekdays.length ? visibleWeekdays : defaultDashboardUiPreferences.visibleWeekdays,
+    weekDateRange,
     ...(appearance && [appearance.backgroundOpacity, appearance.cardOpacity].every((number) => typeof number === "number" && Number.isFinite(number) && number >= 20 && number <= 100)
       ? { desktopAppearance: { backgroundOpacity: appearance.backgroundOpacity, cardOpacity: appearance.cardOpacity } } : {}),
     confirmDangerousActions: value.confirmDangerousActions !== false,

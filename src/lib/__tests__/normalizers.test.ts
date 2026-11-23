@@ -8,6 +8,14 @@ import {
 } from "../normalizers";
 
 describe("normalizers", () => {
+  it("preserves a zero-day side and drops out-of-bounds or malformed date ranges", () => {
+    expect(normalizeDashboardUiPreferences({ weekDateRange: { beforeDays: 0, afterDays: 14 } }).weekDateRange)
+      .toEqual({ beforeDays: 0, afterDays: 14 });
+    for (const invalid of [undefined, { beforeDays: -1, afterDays: 7 }, { beforeDays: 2, afterDays: 15 }, { beforeDays: "2", afterDays: 0 }]) {
+      expect(normalizeDashboardUiPreferences({ weekDateRange: invalid }).weekDateRange).toBeNull();
+    }
+  });
+
   it("preserves selected weekdays and the task console position while removing invalid duplicate days", () => {
     expect(normalizeDashboardUiPreferences({ visibleWeekdays: [5, 5, "6", true, -1, 7, null, 0], taskConsolePosition: "bottom" })).toMatchObject({ visibleWeekdays: [5, 0], taskConsolePosition: "bottom" });
     expect(normalizeDashboardUiPreferences({ visibleWeekdays: [0], taskConsolePosition: "right" })).toMatchObject({ visibleWeekdays: [0], taskConsolePosition: "right" });

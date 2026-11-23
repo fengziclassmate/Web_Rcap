@@ -134,6 +134,7 @@ export function WorkbenchApp() {
   const [isBooted, setIsBooted] = useState(false);
   const [activeModule, setActiveModule] = useState<MonitoringModuleId>("schedule");
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(getCurrentWeekStart);
+  const [weekRangeAnchor, setWeekRangeAnchor] = useState<Date | null>(null);
   const [tasks, setTasks] = useState<LongTask[]>(defaultTasks);
   const [annualTasks, setAnnualTasks] = useState<AnnualTask[]>([]);
   const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
@@ -158,7 +159,7 @@ export function WorkbenchApp() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('week');
-  const { confirmDangerousActions, taskConsoleCollapsed, taskConsolePosition } = dashboardUiPreferences;
+  const { confirmDangerousActions, taskConsoleCollapsed, taskConsolePosition, weekDateRange } = dashboardUiPreferences;
   const weekRange = useMemo(() => {
     const start = format(currentWeekStart, "yyyy/MM/dd", { locale: zhCN });
     const end = format(addDays(currentWeekStart, 6), "yyyy/MM/dd", { locale: zhCN });
@@ -298,7 +299,9 @@ export function WorkbenchApp() {
 
   function viewProjectSchedule(event: ScheduleEvent) {
     setOpenBoardRequest(undefined); setActiveModule("schedule"); setViewMode("week");
-    setCurrentWeekStart(startOfWeek(parseISO(event.date), { weekStartsOn: 1 }));
+    const date = parseISO(event.date);
+    setCurrentWeekStart(startOfWeek(date, { weekStartsOn: 1 }));
+    if (weekDateRange) setWeekRangeAnchor(date);
     setOpenEventRequest({ id: event.id, token: Date.now() });
   }
 
@@ -566,24 +569,22 @@ export function WorkbenchApp() {
     toast.success("已退出登录。");
   }
 
-  function handleGoPrevWeek() {
-    if (viewMode === 'day') {
-      setCurrentWeekStart((prev) => addDays(prev ?? getCurrentWeekStart(), -1));
-    } else if (viewMode === 'week') {
-      setCurrentWeekStart((prev) => addWeeks(prev ?? getCurrentWeekStart(), -1));
-    } else if (viewMode === 'month') {
-      setCurrentWeekStart((prev) => startOfMonth(addMonths(prev ?? getCurrentWeekStart(), -1)));
+  function navigateSchedule(direction: -1 | 1) {
+    if (viewMode === "week" && weekDateRange) {
+      const days = weekDateRange.beforeDays + 1 + weekDateRange.afterDays;
+      setWeekRangeAnchor((anchor) => addDays(anchor ?? new Date(), days * direction));
+    } else if (viewMode === "day") {
+      setCurrentWeekStart((date) => addDays(date, direction));
+    } else if (viewMode === "week") {
+      setCurrentWeekStart((date) => addWeeks(date, direction));
+    } else {
+      setCurrentWeekStart((date) => startOfMonth(addMonths(date, direction)));
     }
   }
 
-  function handleGoNextWeek() {
-    if (viewMode === 'day') {
-      setCurrentWeekStart((prev) => addDays(prev ?? getCurrentWeekStart(), 1));
-    } else if (viewMode === 'week') {
-      setCurrentWeekStart((prev) => addWeeks(prev ?? getCurrentWeekStart(), 1));
-    } else if (viewMode === 'month') {
-      setCurrentWeekStart((prev) => startOfMonth(addMonths(prev ?? getCurrentWeekStart(), 1)));
-    }
+  function goToToday() {
+    setWeekRangeAnchor(null);
+    setCurrentWeekStart(viewMode === "day" ? new Date() : viewMode === "month" ? startOfMonth(new Date()) : getCurrentWeekStart());
   }
 
   function handleViewModeChange(mode: ViewMode) {
@@ -1145,9 +1146,9 @@ export function WorkbenchApp() {
       schedule: () => setActiveModule("schedule"),
       logs: () => setActiveModule("logs"),
       projects: () => setOpenBoardRequest({ boardId: "", token: Date.now() }),
-      today: () => { setActiveModule("schedule"); setCurrentWeekStart(viewMode === "day" ? new Date() : viewMode === "month" ? startOfMonth(new Date()) : getCurrentWeekStart()); },
-      previous: () => { setActiveModule("schedule"); handleGoPrevWeek(); },
-      next: () => { setActiveModule("schedule"); handleGoNextWeek(); },
+      today: () => { setActiveModule("schedule"); goToToday(); },
+      previous: () => { setActiveModule("schedule"); navigateSchedule(-1); },
+      next: () => { setActiveModule("schedule"); navigateSchedule(1); },
       dayView: () => { setActiveModule("schedule"); handleViewModeChange("day"); },
       weekView: () => { setActiveModule("schedule"); handleViewModeChange("week"); },
       monthView: () => { setActiveModule("schedule"); handleViewModeChange("month"); },
@@ -1251,9 +1252,9 @@ export function WorkbenchApp() {
                   onCreateDailyTask={(name, date) => handleAddTask(name, date, "daily")}
                   onUpdateEvent={handleUpdateEvent}
                   onDeleteEvent={handleDeleteEvent}
-                  onPrevWeek={handleGoPrevWeek}
-                  onNextWeek={handleGoNextWeek}
-                  onToday={() => setCurrentWeekStart(viewMode === "day" ? new Date() : viewMode === "month" ? startOfMonth(new Date()) : getCurrentWeekStart())}
+                  onPrevWeek={() => navigateSchedule(-1)}
+                  onNextWeek={() => navigateSchedule(1)}
+                  onToday={goToToday}
                   onViewModeChange={handleViewModeChange}
                   onTimeGranularityChange={handleTimeGranularityChange}
                   onCreateLogPost={handleCreateLogPost}
@@ -1271,6 +1272,12 @@ export function WorkbenchApp() {
                   timeGranularity={timeGranularity}
                   visibleWeekdays={dashboardUiPreferences.visibleWeekdays}
                   onVisibleWeekdaysChange={(visibleWeekdays) => setDashboardUiPreferences((previous) => ({ ...previous, visibleWeekdays }))}
+                  weekDateRange={weekDateRange}
+                  weekRangeAnchor={weekRangeAnchor}
+                  onWeekDateRangeChange={(weekDateRange) => {
+                    setWeekRangeAnchor(null);
+                    setDashboardUiPreferences((previous) => ({ ...previous, weekDateRange }));
+                  }}
                 />
               </section>
               <section className="workbench-task-sidebar min-h-0">

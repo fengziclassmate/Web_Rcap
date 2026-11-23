@@ -26,6 +26,7 @@ describe("schedule UI preference persistence", () => {
     const preferences = {
       ...defaultDashboardUiPreferences,
       taskConsoleCollapsed: true,
+      weekDateRange: { beforeDays: 2, afterDays: 5 },
       confirmDangerousActions: false,
       desktopAppearance: { backgroundOpacity: 40, cardOpacity: 55 },
       timeGranularity: "50-10" as const,
