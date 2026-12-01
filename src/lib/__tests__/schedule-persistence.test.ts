@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultDashboardUiPreferences } from "../normalizers";
 import {
   getScheduleBackupStorageKey,
+  normalizePersistedSchedulePayload,
   readDashboardUiPreferencesFromLocal,
   readScheduleBackupFromLocal,
   writeScheduleBackupToLocal,
@@ -95,6 +96,18 @@ describe("schedule UI preference persistence", () => {
     expect(restored).not.toHaveProperty("continuity_state");
     expect(restored?.events).toEqual([]);
     expect(restored?.tasks).toEqual([]);
+  });
+
+  it("keeps the original backup if storage rejects an update", () => {
+    const userId = "legacy-owner";
+    const storageKey = getScheduleBackupStorageKey(userId);
+    const original = JSON.stringify({ project_boards: [{ id: "previous-board" }], focus_state: { active: null, sessions: [] } });
+    localStorage.setItem(storageKey, original);
+    const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("Storage full", "QuotaExceededError"); });
+    try {
+      expect(writeScheduleBackupToLocal(userId, normalizePersistedSchedulePayload({})!)).toBe(false);
+      expect(localStorage.getItem(storageKey)).toBe(original);
+    } finally { writes.mockRestore(); }
   });
 
   it("preserves retired module data when refreshing the active local backup", () => {

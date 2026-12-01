@@ -2,13 +2,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { useCallback, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useScheduleSync } from "../useScheduleSync";
-import { getScheduleDraftKey, normalizePersistedSchedulePayload, readPendingScheduleDrafts, writePendingScheduleDraft, type PersistedSchedulePayload } from "@/lib/schedule-persistence";
-import { createProjectBoard } from "@/lib/project-boards";
-import { hydrateFocusState, useFocusTimer } from "../useFocusTimer";
-import { elapsedFocusMs, focusHistory } from "@/lib/execution-insights";
+import { getScheduleBackupStorageKey, getScheduleDraftKey, normalizePersistedSchedulePayload, readPendingScheduleDrafts, writePendingScheduleDraft, type PersistedSchedulePayload } from "@/lib/schedule-persistence";
 
-type Row = PersistedSchedulePayload & { updated_at: string; user_id: string };
-const remote = vi.hoisted(() => ({ row: null as Row | null, fail: false, failRead: false, writes: 0, race: false, missingBoards: false, missingFocus: false, jsonbOrder: false }));
+type Row = PersistedSchedulePayload & { updated_at: string; user_id: string; project_boards?: unknown; focus_state?: unknown };
+const remote = vi.hoisted(() => ({ row: null as Row | null, fail: false, failRead: false, writes: 0, race: false, reads: [] as string[] }));
 vi.mock("@/lib/supabase", () => ({ supabase: { from: () => {
   let write: Row | undefined;
   let revision: string | undefined;
@@ -20,18 +17,10 @@ vi.mock("@/lib/supabase", () => ({ supabase: { from: () => {
     update: (value: Row) => { write = value; return query; },
     insert: (value: Row) => { write = value; return query; },
     maybeSingle: async () => {
-      if (!write && remote.missingBoards && selection.includes("project_boards")) return { data: null, error: { message: "column schedule_data.project_boards does not exist" } };
-      if (!write && remote.missingFocus && selection.includes("focus_state")) return { data: null, error: { message: "column schedule_data.focus_state does not exist" } };
       if (!write && remote.failRead) return { data: null, error: { message: "read failed" } };
       if (!write) {
-        const data = structuredClone(remote.row);
-        function reverseKeys(value: unknown): unknown {
-          if (Array.isArray(value)) return value.map(reverseKeys);
-          if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reverseKeys(item)]));
-          return value;
-        }
-        if (data?.focus_state && remote.jsonbOrder) data.focus_state = reverseKeys(data.focus_state) as typeof data.focus_state;
-        return { data, error: null };
+        remote.reads.push(selection);
+        return { data: structuredClone(remote.row), error: null };
       }
       remote.writes++;
       if (remote.fail) return { data: null, error: { message: "offline" } };
@@ -40,7 +29,7 @@ vi.mock("@/lib/supabase", () => ({ supabase: { from: () => {
         remote.row = { ...remote.row, annual_tasks: [{ id: "other", name: "另一页面的目标", done: false }], updated_at: "2030-01-01T00:00:00Z" };
       }
       if (revision && remote.row?.updated_at !== revision) return { data: null, error: null };
-      remote.row = structuredClone(write);
+      remote.row = { ...remote.row, ...structuredClone(write) };
       return { data: { updated_at: write.updated_at }, error: null };
     },
   };
@@ -56,7 +45,7 @@ function useWorkspace() {
   const sync = useScheduleSync("test-owner", payload, hydrate);
   return { ...sync, payload, remove: (id: string) => setPayload((prev) => ({ ...prev, annual_tasks: prev.annual_tasks.filter(item => item.id !== id) })), add: (id: string) => setPayload((prev) => ({ ...prev, annual_tasks: [...prev.annual_tasks, { id, name: id, done: false }] })) };
 }
-beforeEach(() => { localStorage.clear(); remote.row = null; remote.fail = false; remote.failRead = false; remote.writes = 0; remote.race = false; remote.missingBoards = false; remote.missingFocus = false; remote.jsonbOrder = false; });
+beforeEach(() => { localStorage.clear(); remote.row = null; remote.fail = false; remote.failRead = false; remote.writes = 0; remote.race = false; remote.reads = []; });
 
 describe("schedule persistence lifecycle", () => {
   it.each([false, true])("cleans zero-minute cloud events without user edits and preserves concurrent changes (race=%s)", async (race) => {
@@ -75,147 +64,54 @@ describe("schedule persistence lifecycle", () => {
     } finally { hook.unmount(); }
   });
 
-  function useSyncedFocus() {
-    const focus = useFocusTimer("test-owner");
-    const [payload, setPayload] = useState(empty);
-    const hydrate = useCallback((value: PersistedSchedulePayload) => { setPayload(value); hydrateFocusState("test-owner", value.focus_state!); }, []);
-    const sync = useScheduleSync("test-owner", { ...payload, focus_state: focus.state }, hydrate);
-    return { focus, sync };
-  }
+  it("keeps retired records while recovering offline edits to the active schedule", async () => {
+    const base = empty();
+    const projectBoards = [{ id: "archived-board" }];
+    const focusState = { active: null, sessions: [{ sessionId: "previous-session" }] };
+    const followup = normalizePersistedSchedulePayload({ tasks: [{ id: "followup", taskType: "followup", followUpStatus: "trying" }] })!.tasks[0];
+    const linkedEvent = normalizePersistedSchedulePayload({ events: [{ id: "event", date: "2026-12-01", linkedProjectTask: { boardId: "archived-board", taskId: "task" } }] })!.events[0];
+    remote.row = { ...base, user_id: "test-owner", updated_at: "2026-01-01T00:00:00Z", tasks: [followup], events: [linkedEvent], project_boards: projectBoards, focus_state: focusState };
+    const key = getScheduleDraftKey("test-owner", "old-page");
+    const localBoards = [{ id: "offline-board" }];
+    localStorage.setItem(key, JSON.stringify({ base: { ...base, project_boards: projectBoards, focus_state: focusState }, payload: { ...base, annual_tasks: [{ id: "offline-goal", name: "离线目标", done: false }], project_boards: localBoards, focus_state: focusState } }));
 
-  it("imports old local focus records once and merges them with cloud history", async () => {
-    const session = { id: "old", title: "旧记录", category: "科研", startedAt: 1000, endedAt: 61000, sessionId: "legacy" };
-    localStorage.setItem("workbench-focus-v1:test-owner", JSON.stringify({ active: null, sessions: [session] }));
-    remote.row = { ...empty(), focus_state: { active: null, sessions: [{ ...session, sessionId: "cloud", startedAt: 100000, endedAt: 160000 }] }, user_id: "test-owner", updated_at: "2026-01-01T00:00:00Z" };
-    const hook = renderHook(useSyncedFocus);
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    expect(remote.row.focus_state?.sessions).toHaveLength(2);
-    await act(async () => { await hook.result.current.sync.retry(); });
-    expect(remote.row.focus_state?.sessions).toHaveLength(2);
-    hook.unmount();
-  });
-
-  it("continues saving timer actions when JSONB returns object keys in a different order", async () => {
-    remote.jsonbOrder = true;
-    const hook = renderHook(useSyncedFocus);
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    act(() => { hook.result.current.focus.start({ id: "task", title: "JSONB 计时", category: "科研", goalMinutes: 25 }); });
-    await waitFor(() => expect(remote.row?.focus_state?.active?.id).toBe("task"));
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    act(() => { hook.result.current.focus.pause(); });
-    await waitFor(() => expect(remote.row?.focus_state?.active?.startedAt).toBeNull());
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    act(() => { hook.result.current.focus.resume(); });
-    await waitFor(() => expect(remote.row?.focus_state?.active?.startedAt).not.toBeNull());
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    act(() => { hook.result.current.focus.finish(); });
-    await waitFor(() => expect(remote.row?.focus_state?.active).toBeNull());
-    expect(focusHistory(remote.row!.focus_state!.sessions)).toHaveLength(1);
-    hook.unmount();
-  });
-
-  it("restores a running cloud timer on another computer and syncs pause, resume and finish", async () => {
-    const startedAt = Date.now() - 60000;
-    remote.row = { ...empty(), focus_state: { active: { id: "task", title: "跨电脑专注", category: "科研", runId: "cloud-run", goalMinutes: 25, startedAt, elapsedMs: 0 }, sessions: [] }, user_id: "test-owner", updated_at: "2026-01-01T00:00:00Z" };
-    const first = renderHook(useSyncedFocus);
-    await waitFor(() => expect(first.result.current.sync.status).toBe("saved"));
-    expect(elapsedFocusMs(first.result.current.focus.state, Date.now())).toBeGreaterThanOrEqual(60000);
-    act(() => { first.result.current.focus.pause(); });
-    await waitFor(() => expect(remote.row?.focus_state?.active?.startedAt).toBeNull());
-    await waitFor(() => expect(first.result.current.sync.status).toBe("saved"));
-    first.unmount();
-    localStorage.clear();
-    const second = renderHook(useSyncedFocus);
-    await waitFor(() => expect(second.result.current.sync.status).toBe("saved"));
-    expect(second.result.current.focus.state.active).toMatchObject({ runId: "cloud-run", goalMinutes: 25, startedAt: null });
-    act(() => { second.result.current.focus.resume(); });
-    await waitFor(() => expect(remote.row?.focus_state?.active?.startedAt).not.toBeNull());
-    act(() => { second.result.current.focus.finish(); });
-    await waitFor(() => expect(remote.row?.focus_state?.active).toBeNull());
-    expect(focusHistory(remote.row.focus_state!.sessions)).toHaveLength(1);
-    second.unmount();
-  });
-
-  it("fetches a timer stopped elsewhere on window focus instead of restarting a stale timer", async () => {
-    remote.row = { ...empty(), focus_state: { active: { id: "task", title: "跨电脑专注", category: "科研", runId: "run", startedAt: 1000, elapsedMs: 0 }, sessions: [] }, user_id: "test-owner", updated_at: "2026-01-01T00:00:00Z" };
-    const hook = renderHook(useSyncedFocus);
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    remote.row.focus_state = { active: null, sessions: [] };
-    remote.row.updated_at = "2026-02-01T00:00:00Z";
-    act(() => { window.dispatchEvent(new Event("focus")); });
-    await waitFor(() => expect(hook.result.current.focus.state.active).toBeNull());
-    expect(remote.row.focus_state.active).toBeNull();
-    hook.unmount();
-  });
-
-  it("retains local focus edits before the database migration and uploads them after retry", async () => {
-    remote.missingFocus = true;
-    const hook = renderHook(useSyncedFocus);
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    act(() => { hook.result.current.focus.start({ id: "task", title: "保留计时", category: "任务" }); });
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("error"));
-    expect(hook.result.current.focus.state.active?.title).toBe("保留计时");
-    expect(readPendingScheduleDrafts("test-owner")[0].payload.focus_state?.active?.title).toBe("保留计时");
-    remote.missingFocus = false;
-    await act(async () => { await hook.result.current.sync.retry(); });
-    expect(hook.result.current.sync.status).toBe("saved");
-    expect(remote.row?.focus_state?.active?.title).toBe("保留计时");
-    hook.unmount();
-  });
-
-  it.each(["local", "remote"] as const)("keeps the losing device's work when resolving concurrent timers in favour of %s", async (prefer) => {
-    remote.row = { ...empty(), user_id: "test-owner", updated_at: "2026-01-01T00:00:00Z" };
-    const hook = renderHook(useSyncedFocus);
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    act(() => { hook.result.current.focus.start({ id: "local", title: "本机工作", category: "科研" }); });
-    remote.row.focus_state = { active: { id: "remote", title: "另一台的工作", category: "学习", runId: "remote-run", startedAt: Date.now() - 60000, elapsedMs: 0 }, sessions: [] };
-    remote.row.updated_at = "2026-02-01T00:00:00Z";
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("conflict"));
-    act(() => { hook.result.current.sync.resolve(prefer); });
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    expect(hook.result.current.focus.state.active?.id).toBe(prefer === "remote" ? "remote" : "local");
-    expect(remote.row.focus_state?.sessions.some((session) => session.id === (prefer === "remote" ? "local" : "remote"))).toBe(true);
-    act(() => { hook.result.current.focus.pause(); });
-    await waitFor(() => expect(remote.row?.focus_state?.active?.startedAt).toBeNull());
-    await waitFor(() => expect(hook.result.current.sync.status).toBe("saved"));
-    hook.unmount();
-  });
-
-  it("polls another device's clock change even while this page remains in front", async () => {
-    vi.useFakeTimers();
-    const hook = renderHook(useSyncedFocus);
-    try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      expect(hook.result.current.sync.status).toBe("saved");
-      remote.row = { ...empty(), focus_state: { active: { id: "remote", title: "远端专注", category: "科研", runId: "run", startedAt: Date.now(), elapsedMs: 0 }, sessions: [] }, user_id: "test-owner", updated_at: "2030-01-01T00:00:00Z" };
-      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
-      expect(hook.result.current.focus.state.active?.id).toBe("remote");
-    } finally { hook.unmount(); vi.useRealTimers(); }
-  });
-  it("keeps legacy schedules usable before migration and syncs retained board drafts afterwards", async () => {
-    remote.missingBoards = true;
-    const board = createProjectBoard("research", "城市用地诊断");
-    function useBoards() {
-      const [payload, setPayload] = useState(empty);
-      const hydrate = useCallback((value: PersistedSchedulePayload) => setPayload(value), []);
-      return { ...useScheduleSync("test-owner", payload, hydrate), payload, edit: () => setPayload((previous) => ({ ...previous, project_boards: [board], annual_tasks: [{ id: "goal", name: "目标", done: false }] })) };
-    }
-    const hook = renderHook(useBoards);
+    const hook = renderHook(useWorkspace);
     await waitFor(() => expect(hook.result.current.status).toBe("saved"));
-    act(() => hook.result.current.edit());
-    await waitFor(() => expect(hook.result.current.status).toBe("error"));
-    expect(hook.result.current.ready).toBe(true);
-    expect(hook.result.current.message).toContain("迁移");
-    expect(remote.row?.annual_tasks[0].id).toBe("goal");
-    expect(remote.row?.project_boards).toBeUndefined();
-    expect(readPendingScheduleDrafts("test-owner")[0].payload.project_boards).toEqual([board]);
-    remote.missingBoards = false;
-    await act(async () => { await hook.result.current.retry(); });
-    expect(hook.result.current.status).toBe("saved");
-    expect(remote.row?.project_boards).toEqual([board]);
+
+    expect(hook.result.current.payload).not.toHaveProperty("project_boards");
+    expect(hook.result.current.payload).not.toHaveProperty("focus_state");
+    expect(remote.reads.join()).not.toMatch(/project_boards|focus_state/);
+    expect(remote.row).toMatchObject({ annual_tasks: [{ id: "offline-goal" }], tasks: [followup], events: [linkedEvent], project_boards: projectBoards, focus_state: focusState });
     expect(readPendingScheduleDrafts("test-owner")).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem("schedule-retired-module-draft:test-owner:old-page")!)).toEqual({ project_boards: localBoards });
     hook.unmount();
   });
+
+  it.each([{ origin: "backup", prefer: "local" }, { origin: "draft", prefer: "remote" }] as const)("keeps hidden history when choosing $prefer for an older $origin", async ({ origin, prefer }) => {
+    const oldLink = { boardId: "board", taskId: "task" };
+    const snapshot = (source: "local" | "remote") => normalizePersistedSchedulePayload({
+      tasks: [{ id: `${source}-followup`, taskType: "followup" }],
+      events: [
+        { id: "shared", title: source, ...(source === "remote" ? { linkedProjectTask: oldLink } : {}) },
+        { id: `${source}-event`, linkedProjectTask: oldLink },
+      ],
+    })!;
+    const local = snapshot("local");
+    remote.row = { ...snapshot("remote"), user_id: "test-owner", updated_at: "2026-01-01T00:00:00Z" };
+    if (origin === "backup") localStorage.setItem(getScheduleBackupStorageKey("test-owner"), JSON.stringify(local));
+    else writePendingScheduleDraft(getScheduleDraftKey("test-owner", "old-tab"), local, undefined);
+
+    const hook = renderHook(useWorkspace);
+    await waitFor(() => expect(hook.result.current.status).toBe("conflict"));
+    act(() => hook.result.current.resolve(prefer));
+    await waitFor(() => expect(hook.result.current.status).toBe("saved"));
+
+    expect(remote.row?.tasks.map((task) => task.id).sort()).toEqual(["local-followup", "remote-followup"]);
+    expect(remote.row?.events.map((event) => event.id)).toEqual(["shared", `${prefer}-event`]);
+    expect(remote.row?.events[0]).toMatchObject({ title: prefer, linkedProjectTask: oldLink });
+    hook.unmount();
+  });
+
   it("does not resurrect an inherited offline addition deleted after reload", async () => {
     remote.row = { ...empty(), user_id: "test-owner", updated_at: "2026-01-01T00:00:00Z" };
     const first = renderHook(useWorkspace);

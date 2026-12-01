@@ -2,9 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { readStoredFocusState } from "./useFocusTimer";
-import { mergeFocusSessions, pauseFocus } from "@/lib/execution-insights";
-import { createId } from "@/lib/id";
 import { mergeScheduleChanges } from "@/lib/schedule-merge";
 import { withScheduleDraftLock } from "@/lib/schedule-lock";
 import { clearAcknowledgedScheduleDraft, getScheduleBackupStorageKey, getScheduleDraftKey, normalizePersistedSchedulePayload, readPendingScheduleDrafts, readScheduleSyncBackup, writePendingScheduleDraft, writeScheduleBackupToLocal, type PersistedSchedulePayload } from "@/lib/schedule-persistence";
@@ -12,8 +9,7 @@ import { clearAcknowledgedScheduleDraft, getScheduleBackupStorageKey, getSchedul
 export type ScheduleSyncStatus = "loading" | "saved" | "pending" | "saving" | "offline" | "error" | "conflict";
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const empty = () => normalizePersistedSchedulePayload({})!;
-const legacyColumns = "events,tasks,annual_tasks,shopping_items,project_checkins,footprints,ui_preferences,achievements,updated_at";
-const columns = `${legacyColumns},project_boards,focus_state`;
+const columns = "events,tasks,annual_tasks,shopping_items,project_checkins,footprints,ui_preferences,achievements,updated_at";
 type SyncView = { owner: string | null; ready: boolean; status: ScheduleSyncStatus; message: string };
 type Controls = {
   owner: string;
@@ -22,8 +18,21 @@ type Controls = {
   resolve: (prefer: "local" | "remote") => void;
 };
 
+function selectOlderSnapshot(preferred: PersistedSchedulePayload, other: PersistedSchedulePayload): PersistedSchedulePayload {
+  const taskIds = new Set(preferred.tasks.map((task) => task.id));
+  const eventLinks = new Map(other.events.map((event) => [event.id, event.linkedProjectTask]));
+  return {
+    ...preferred,
+    tasks: [...preferred.tasks, ...other.tasks.filter((task) => task.taskType === "followup" && !taskIds.has(task.id))],
+    events: preferred.events.map((event) => {
+      const link = eventLinks.get(event.id);
+      return link && !event.linkedProjectTask ? { ...event, linkedProjectTask: link } : event;
+    }),
+  };
+}
+
 /** Local drafts survive refresh; remote writes compare the revision read before merging. */
-export function useScheduleSync(userId: string | null, payload: PersistedSchedulePayload, hydrate: (payload: PersistedSchedulePayload, externalChange: boolean) => void) {
+export function useScheduleSync(userId: string | null, payload: PersistedSchedulePayload, hydrate: (payload: PersistedSchedulePayload) => void) {
   const [view, setView] = useState<SyncView>({ owner: null, ready: false, status: "loading", message: "" });
   const controls = useRef<Controls | null>(null);
 
@@ -43,7 +52,6 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
     let running: Promise<void> | null = null;
     let dirty = backup?.pending ?? false;
     let conflict = false;
-    let focusConflict = false;
     let ready = Boolean(backup);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let remoteRevision: string | null | undefined;
@@ -56,7 +64,7 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
     function apply(value: PersistedSchedulePayload) {
       desired = value;
       expectedHydration = equal(value, lastObserved) ? null : JSON.stringify(value);
-      if (expectedHydration !== null) hydrate(value, !equal({ ...normalizePersistedSchedulePayload(lastObserved), focus_state: undefined }, { ...value, focus_state: undefined }));
+      if (expectedHydration !== null) hydrate(value);
     }
     function recognizeDraftHandoff() {
       if (!lastDraft) return;
@@ -91,47 +99,31 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
       show("saving");
       try {
         for (let attempt = 0; attempt < 4 && !disposed; attempt++) {
-          const read = (selection: string) => supabase.from("schedule_data").select(selection).eq("user_id", owner).abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).maybeSingle<Partial<PersistedSchedulePayload> & { updated_at: string }>();
-          let result = await read(columns);
-          const unavailable = new Set<"project_boards" | "focus_state">();
-          // A code deployment may precede its database migration. Keep the existing
-          // workbench usable and retain unsynced project data in the normal draft.
-          for (let fallback = 0; fallback < 2; fallback++) {
-            const missing = (["project_boards", "focus_state"] as const).find((column) => !unavailable.has(column) && result.error?.message.includes(column) && (result.error.message.includes("column") || result.error.message.includes("schema cache")));
-            if (!missing) break;
-            unavailable.add(missing);
-            result = await read(columns.split(",").filter((column) => !unavailable.has(column as "project_boards" | "focus_state")).join(","));
-          }
+          const result = await supabase.from("schedule_data").select(columns).eq("user_id", owner).abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).maybeSingle<Partial<PersistedSchedulePayload> & { updated_at: string }>();
           if (disposed) return false;
           if (result.error) throw new Error(result.error.message);
           recognizeDraftHandoff();
           const remote = normalizePersistedSchedulePayload(result.data) ?? empty();
           const needsEventCleanup = Array.isArray(result.data?.events) && result.data.events.length > remote.events.length;
           let acknowledgedRevision = result.data?.updated_at ?? null;
-          if (unavailable.has("project_boards")) remote.project_boards = base?.project_boards ?? [];
-          if (unavailable.has("focus_state")) remote.focus_state = base?.focus_state ?? empty().focus_state;
           const otherDrafts = readPendingScheduleDrafts(owner).filter((draft) => draft.key !== draftKey);
           let incoming = remote;
           const draftConflicts: string[] = [];
           for (const draft of otherDrafts) {
             if (draft.base === undefined && result.data && !equal(draft.payload, incoming)) {
               draftConflicts.push("旧版本未同步草稿");
-              if (prefer !== "remote") incoming = draft.payload;
+              incoming = prefer === "remote" ? selectOlderSnapshot(incoming, draft.payload) : selectOlderSnapshot(draft.payload, incoming);
               continue;
             }
             const combined = mergeScheduleChanges(draft.base ?? empty(), draft.payload, incoming, prefer);
             incoming = combined.value;
             draftConflicts.push(...combined.conflicts);
           }
-          if (prefer === "local" && focusConflict && incoming.focus_state?.active && !equal(incoming.focus_state.active, desired.focus_state?.active)) {
-            const paused = pauseFocus(incoming.focus_state, Date.now(), createId("focus"));
-            incoming = { ...incoming, focus_state: { ...incoming.focus_state, sessions: mergeFocusSessions(paused.sessions) } };
-          }
           const local = desired;
           let merged: PersistedSchedulePayload;
           let conflicts: string[];
           if (base === undefined && result.data && !equal(local, incoming)) {
-            merged = prefer === "remote" ? incoming : local;
+            merged = prefer === "remote" ? selectOlderSnapshot(incoming, local) : selectOlderSnapshot(local, incoming);
             conflicts = ["旧版本本机备份与云端记录不同"];
           } else {
             ({ value: merged, conflicts } = mergeScheduleChanges(base ?? empty(), local, incoming, prefer));
@@ -139,7 +131,6 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
           conflicts.push(...draftConflicts);
           if (conflicts.length && !prefer) {
             conflict = true;
-            focusConflict = conflicts.includes("schedule.focus_state.active");
             dirty = true;
             preserve();
             show("conflict", base === undefined ? "旧版本本机备份与云端不同，请选择保留本机或云端版本。" : `发现 ${conflicts.length} 处不同修改，请选择保留哪一方的冲突内容。其他修改会合并。`);
@@ -148,7 +139,6 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
           if (needsEventCleanup || !equal(merged, remote) || (!result.data && dirty)) {
             const updatedAt = new Date(Math.max(Date.now(), Date.parse(result.data?.updated_at ?? "") + 1 || 0)).toISOString();
             const write = { ...merged, user_id: owner, updated_at: updatedAt };
-            for (const column of unavailable) delete write[column];
             const saved = result.data
               ? await supabase.from("schedule_data").update(write).eq("user_id", owner).eq("updated_at", result.data.updated_at).select("updated_at").abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).maybeSingle()
               : await supabase.from("schedule_data").insert(write).select("updated_at").abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).maybeSingle();
@@ -159,24 +149,14 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
           }
           // A user may continue typing while the request is in flight.
           const next = mergeScheduleChanges(local, desired, merged).value;
-          base = { ...merged,
-            ...(unavailable.has("project_boards") ? { project_boards: base?.project_boards ?? [] } : {}),
-            ...(unavailable.has("focus_state") ? { focus_state: base?.focus_state ?? empty().focus_state } : {}),
-          };
+          base = merged;
           dirty = !equal(next, base);
           conflict = false;
-          focusConflict = false;
           remoteRevision = acknowledgedRevision;
           apply(next);
           for (const draft of otherDrafts) clearAcknowledgedScheduleDraft(draft.key, draft.raw);
           if (!dirty) { clearAcknowledgedScheduleDraft(draftKey); lastDraft = undefined; }
-          if (preserve()) {
-            if (unavailable.size && dirty) {
-              show("error", `${unavailable.has("focus_state") ? "专注记录" : "科研与自学项目"}已保存在本机，云端同步需要执行数据库迁移。其他日程修改已同步；迁移后点击重试。`);
-              return false;
-            }
-            show(dirty ? "pending" : "saved");
-          }
+          if (preserve()) show(dirty ? "pending" : "saved");
           return true;
         }
         if (!disposed) throw new Error("其他页面正在同时修改记录，请稍后重试。");
@@ -220,13 +200,7 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
         if (!conflict) { if (backedUp) show("pending"); schedule(); }
       },
       retry: () => run(),
-      resolve: (prefer) => {
-        if (prefer === "remote" && focusConflict && desired.focus_state?.active) {
-          apply({ ...desired, focus_state: pauseFocus(desired.focus_state, Date.now(), createId("focus")) });
-          dirty = true; preserve();
-        }
-        void run(prefer);
-      },
+      resolve: (prefer) => { void run(prefer); },
     };
     controls.current = api;
     function start() {
@@ -234,9 +208,8 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
       // Re-read inside the lock: two newly opened pages must not inherit the same ancestor.
       backup = readScheduleSyncBackup(owner);
       base = backup ? backup.base : empty();
-      const cached = backup?.payload ?? empty();
-      desired = { ...cached, focus_state: readStoredFocusState(owner) ?? cached.focus_state };
-      dirty = (backup?.pending ?? false) || !equal(desired, cached);
+      desired = backup?.payload ?? empty();
+      dirty = backup?.pending ?? false;
       inheritedDraft = dirty ? readPendingScheduleDrafts(owner).find((draft) =>
         (!backup?.draftKey || draft.key === backup.draftKey) && equal(draft.payload, desired) && equal(draft.base, base)) : undefined;
       started = true;
@@ -246,11 +219,8 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
       void run();
     }
     const online = () => { void run(); };
-    let lastPoll = 0;
     const poll = window.setInterval(() => {
       if (document.visibilityState === "hidden" || !navigator.onLine || conflict || running || disposed || !started) return;
-      if (Date.now() - lastPoll < (desired.focus_state?.active ? 10_000 : 30_000)) return;
-      lastPoll = Date.now();
       if (dirty) { void run(); return; }
       // Check only the revision while idle; download the full workspace only after a remote edit.
       void supabase.from("schedule_data").select("updated_at").eq("user_id", owner)
@@ -258,7 +228,7 @@ export function useScheduleSync(userId: string | null, payload: PersistedSchedul
         .maybeSingle<{ updated_at: string }>().then((result) => {
           if (!disposed && !result.error && (result.data?.updated_at ?? null) !== remoteRevision) void run();
         }, () => { /* Poll again when the connection recovers. */ });
-    }, 10_000);
+    }, 30_000);
     const visibility = () => { if (document.visibilityState === "visible") void run(); };
     const offline = () => { if (dirty) show("offline", "修改已保存在本机，联网后自动同步。"); };
     const storage = (event: StorageEvent) => {

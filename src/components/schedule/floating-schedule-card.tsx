@@ -5,8 +5,8 @@ import { createPortal } from "react-dom";
 import { format, isSameDay } from "date-fns";
 import { ArrowUpRight, CalendarDays, Check, ChevronDown, ChevronUp, Clock3, GripHorizontal, ListTodo, RotateCcw, X } from "lucide-react";
 import { UpNextCard } from "@/components/schedule/up-next-card";
-import { dailyCapacity, formatMinutes } from "@/lib/execution-insights";
-import { eventTimingsInRange, nextEventTiming } from "@/lib/event-timing";
+import { formatMinutes } from "@/lib/date-utils";
+import { eventTimingsInRange, nextEventTiming, remainingScheduleMinutes } from "@/lib/event-timing";
 import { clampFloatingPosition, normalizeFloatingSettings, type FloatingCardSettings } from "@/lib/floating-card";
 import type { DashboardUiPreferences, LongTask, ScheduleEvent } from "@/lib/types";
 
@@ -110,7 +110,7 @@ export function FloatingScheduleCard({ userId, events, tasks, preferences, onOpe
   }, [events, today, now]);
   const pending = useMemo(() => tasks.filter((task) => !task.done && !task.abandonedAt && (task.isTodayFocus || (task.taskType === "daily" && task.dueDate <= today)))
     .sort((a, b) => Number(b.isTodayFocus) - Number(a.isTodayFocus) || a.dueDate.localeCompare(b.dueDate) || (a.plannedTime || "99:99").localeCompare(b.plannedTime || "99:99")), [tasks, today]);
-  const capacity = useMemo(() => dailyCapacity(events, tasks, now, preferences.capacityStartHour ?? 9, preferences.capacityEndHour ?? 22), [events, tasks, now, preferences.capacityStartHour, preferences.capacityEndHour]);
+  const remainingMinutes = useMemo(() => remainingScheduleMinutes(events, now, preferences.capacityStartHour ?? 9, preferences.capacityEndHour ?? 22), [events, now, preferences.capacityStartHour, preferences.capacityEndHour]);
 
   function moveTo(x: number, y: number) {
     const panel = panelRef.current;
@@ -164,7 +164,7 @@ export function FloatingScheduleCard({ userId, events, tasks, preferences, onOpe
 
   if (!settings) return null;
   const current = views.find((view) => view.value === settings.view)!;
-  const summary = settings.view === "next" ? next?.event.title ?? "暂无待进行日程" : settings.view === "agenda" ? `今天 ${agenda.length} 项日程` : `${pending.length} 项待办 · 空闲 ${formatMinutes(capacity.free)}`;
+  const summary = settings.view === "next" ? next?.event.title ?? "暂无待进行日程" : settings.view === "agenda" ? `今天 ${agenda.length} 项日程` : `${pending.length} 项待办 · 空闲 ${formatMinutes(remainingMinutes)}`;
   const stamp = (date: Date) => isSameDay(date, now) ? format(date, "HH:mm") : format(date, "M/d HH:mm");
 
   return createPortal(settings.hidden ? (
@@ -200,12 +200,12 @@ export function FloatingScheduleCard({ userId, events, tasks, preferences, onOpe
             </ul>}
           </>}
           {settings.view === "tasks" && <>
-            <div className="floating-capacity"><span>今日剩余空闲</span><strong>{formatMinutes(capacity.free)}</strong></div>
+            <div className="floating-capacity"><span>今日剩余空闲</span><strong>{formatMinutes(remainingMinutes)}</strong></div>
             <p className="floating-section-caption">今日重点与日常任务<span>{pending.length} 项待办</span></p>
             {pending.length === 0 ? <div className="floating-empty"><Check className="size-7" /><p>今天的待办已清空</p><span>给自己一点休息时间</span></div> : <ul className="floating-tasks">
               {pending.map((task) => <li key={task.id}>
                 <input type="checkbox" checked={false} aria-label={`完成待办：${task.name}`} onChange={() => onToggleTask(task.id)} />
-                <button type="button" onClick={() => onOpenTask(task)}><span className="block break-words text-sm font-medium">{task.name}</span><span className="mt-1 block text-[11px] text-muted-foreground">{task.isTodayFocus ? "重点任务 · " : ""}{task.taskType === "followup" ? "跟进事项" : task.dueDate < today ? `逾期 · ${task.dueDate}` : task.dueDate === today ? "今天到期" : `${task.dueDate} 到期`}{task.plannedTime ? ` · ${task.plannedTime}` : ""}</span></button>
+                <button type="button" onClick={() => onOpenTask(task)}><span className="block break-words text-sm font-medium">{task.name}</span><span className="mt-1 block text-[11px] text-muted-foreground">{task.isTodayFocus ? "重点任务 · " : ""}{task.dueDate < today ? `逾期 · ${task.dueDate}` : task.dueDate === today ? "今天到期" : `${task.dueDate} 到期`}{task.plannedTime ? ` · ${task.plannedTime}` : ""}</span></button>
               </li>)}
             </ul>}
           </>}

@@ -8,14 +8,9 @@ import { useDesktopAppearance } from "@/hooks/useDesktopAppearance";
 import { Check, CloudOff, Loader2, RefreshCw, Undo2, Redo2, Settings2, PanelRightOpen } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { GlobalSearch, type SearchResult } from "@/components/schedule/global-search";
-import { ExecutionPanel } from "@/components/schedule/execution-panel";
-import { ProjectBoardsPanel } from "@/components/projects/project-boards-panel";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FloatingScheduleCard } from "@/components/schedule/floating-schedule-card";
 import { useScheduleSync } from "@/hooks/useScheduleSync";
 import { useUndoHistory } from "@/hooks/useUndoHistory";
-import { hydrateFocusState, useFocusTimer } from "@/hooks/useFocusTimer";
-import { projectFocusTarget, type FocusTarget } from "@/lib/execution-insights";
 import { expandScheduleEvents } from "@/lib/recurrence";
 import { ShortcutProvider, useShortcuts } from "@/components/shortcuts/shortcut-provider";
 import { ShortcutSettings } from "@/components/shortcuts/shortcut-settings";
@@ -57,6 +52,7 @@ import {
   type ProjectCheckin,
   type ScheduleEvent,
   type ShoppingItem,
+  type TaskType,
 } from "@/lib/types";
 import {
   defaultDashboardUiPreferences,
@@ -77,8 +73,6 @@ import { desktopLoginStateKey, loginErrorMessage } from "@/lib/desktop-auth";
 import { saveLogPost, deleteLogPost, retryLogImageCleanup } from "@/lib/log-mutations";
 import { toast } from "sonner";
 import { todayISO } from "@/lib/date-utils";
-import { boardPriorities, type ProjectBoard, type BoardTask, type ProjectTaskLink } from "@/lib/project-boards";
-import { reconcileProjectPlans, removeProjectSchedule, saveProjectSchedule, schedulesFromProjectChanges, type ProjectScheduleTime } from "@/lib/project-schedule";
 import { MonitoringSidebar, type MonitoringModuleId } from "@/components/monitoring/sidebar";
 import type { Achievement } from "@/lib/achievements";
 import { EfficiencyAnalysisDialog } from "@/components/llm/analysis-dialog";
@@ -98,7 +92,6 @@ const LogPage = dynamic(() => import("@/components/logs/log-page").then((module)
   ssr: false,
   loading: ModuleLoadingState,
 });
-const ProjectWorkspace = dynamic(() => import("@/components/projects/project-workspace").then((module) => module.ProjectWorkspace), { loading: ModuleLoadingState });
 function ModuleLoadingState() {
   return (
     <section className="min-h-[520px] animate-pulse rounded-2xl border border-stone-200 bg-white/70 p-6">
@@ -122,10 +115,7 @@ function HistoryButtons({ history }: { history: { canUndo: boolean; canRedo: boo
 }
 
 export function WorkbenchApp() {
-  const [{ projectBoards, events }, setProjectScheduleData] = useState<{ projectBoards: ProjectBoard[]; events: ScheduleEvent[] }>({ projectBoards: [], events: defaultEvents });
-  const setProjectBoards = useCallback((update: React.SetStateAction<ProjectBoard[]>) => setProjectScheduleData((previous) => ({ ...previous, projectBoards: typeof update === "function" ? update(previous.projectBoards) : update })), []);
-  const setEvents = useCallback((update: React.SetStateAction<ScheduleEvent[]>) => setProjectScheduleData((previous) => ({ ...previous, events: typeof update === "function" ? update(previous.events) : update })), []);
-  const [openBoardRequest, setOpenBoardRequest] = useState<{ boardId: string; taskId?: string; subtaskId?: string; intent?: "edit" | "reveal"; token: number }>();
+  const [events, setEvents] = useState<ScheduleEvent[]>(defaultEvents);
   const [openCollectionRequest, setOpenCollectionRequest] = useState<{ id: string; kind: "annual" | "project" | "shopping"; token: number }>();
   const [openTaskRequest, setOpenTaskRequest] = useState<{ id: string; token: number }>();
   const [openEventRequest, setOpenEventRequest] = useState<{ id: string; token: number }>();
@@ -136,6 +126,7 @@ export function WorkbenchApp() {
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(getCurrentWeekStart);
   const [weekRangeAnchor, setWeekRangeAnchor] = useState<Date | null>(null);
   const [tasks, setTasks] = useState<LongTask[]>(defaultTasks);
+  const visibleTasks = useMemo(() => tasks.filter((task) => task.taskType !== "followup"), [tasks]);
   const [annualTasks, setAnnualTasks] = useState<AnnualTask[]>([]);
   const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
   const [projectCheckins, setProjectCheckins] = useState<ProjectCheckin[]>([]);
@@ -153,7 +144,6 @@ export function WorkbenchApp() {
 
   const timeGranularity = dashboardUiPreferences.timeGranularity;
   const [user, setUser] = useState<User | null>(null);
-  const focus = useFocusTimer(user?.id ?? "");
   const [authEmail, setAuthEmail] = useState("");
   const [sendingLink, setSendingLink] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -179,14 +169,10 @@ export function WorkbenchApp() {
       project_checkins: projectCheckins,
       footprints,
       achievements,
-      project_boards: projectBoards,
-      focus_state: focus.state,
       ui_preferences: dashboardUiPreferences,
     })!,
     [
       achievements,
-      projectBoards,
-      focus.state,
       annualTasks,
       dashboardUiPreferences,
       events,
@@ -197,15 +183,13 @@ export function WorkbenchApp() {
     ],
   );
   const [historyRevision, setHistoryRevision] = useState(0);
-  const hydrateSchedule = useCallback((value: PersistedSchedulePayload, externalChange: boolean) => {
-    if (externalChange) setHistoryRevision((revision) => revision + 1);
+  const hydrateSchedule = useCallback((value: PersistedSchedulePayload) => {
+    setHistoryRevision((revision) => revision + 1);
     setEvents(value.events); setTasks(value.tasks); setAnnualTasks(value.annual_tasks);
     setShoppingItems(value.shopping_items); setProjectCheckins(value.project_checkins);
     setFootprints(value.footprints); setAchievements(value.achievements);
-    setProjectBoards(value.project_boards ?? []);
-    if (user?.id && value.focus_state) hydrateFocusState(user.id, value.focus_state);
     setDashboardUiPreferences(value.ui_preferences);
-  }, [user?.id, setEvents, setProjectBoards]);
+  }, []);
   const sync = useScheduleSync(user?.id ?? null, persistedPayload, hydrateSchedule);
   const dataReady = sync.ready;
   useDesktopAppearance(user?.id ?? null, dataReady && (Boolean(dashboardUiPreferences.desktopAppearance) || sync.status === "saved"), dashboardUiPreferences.desktopAppearance, setDashboardUiPreferences);
@@ -219,23 +203,19 @@ export function WorkbenchApp() {
   useEffect(() => { currentUserId.current = user?.id ?? null; }, [user?.id]);
 
   const undoSnapshot = useMemo(() => {
-    const value = normalizePersistedSchedulePayload({ events, tasks, annual_tasks: annualTasks, shopping_items: shoppingItems, project_checkins: projectCheckins, footprints, achievements, project_boards: projectBoards })!;
-    return { events: value.events, tasks: value.tasks, annualTasks: value.annual_tasks, shoppingItems: value.shopping_items, projectCheckins: value.project_checkins, footprints: value.footprints, achievements: value.achievements, projectBoards: value.project_boards ?? [] };
-  }, [events, tasks, annualTasks, shoppingItems, projectCheckins, footprints, achievements, projectBoards]);
+    const value = normalizePersistedSchedulePayload({ events, tasks, annual_tasks: annualTasks, shopping_items: shoppingItems, project_checkins: projectCheckins, footprints, achievements })!;
+    return { events: value.events, tasks: value.tasks, annualTasks: value.annual_tasks, shoppingItems: value.shopping_items, projectCheckins: value.project_checkins, footprints: value.footprints, achievements: value.achievements };
+  }, [events, tasks, annualTasks, shoppingItems, projectCheckins, footprints, achievements]);
   const restoreSnapshot = useCallback((snapshot: typeof undoSnapshot) => {
     setEvents(snapshot.events); setTasks(snapshot.tasks); setAnnualTasks(snapshot.annualTasks);
     setShoppingItems(snapshot.shoppingItems); setProjectCheckins(snapshot.projectCheckins);
     setFootprints(snapshot.footprints); setAchievements(snapshot.achievements);
-    setProjectBoards(snapshot.projectBoards);
-  }, [setEvents, setProjectBoards]);
+  }, []);
   const history = useUndoHistory(undoSnapshot, restoreSnapshot, dataReady && user ? `${user.id}:${historyRevision}` : null);
 
   function locateSearchResult(result: SearchResult) {
     const token = Date.now();
-    if (result.boardId) {
-      setOpenBoardRequest({ boardId: result.boardId, taskId: result.boardTaskId, token });
-      setActiveModule("schedule");
-    } else if (result.task) {
+    if (result.task) {
       setActiveModule("schedule");
       setDashboardUiPreferences((previous) => ({ ...previous, taskConsoleCollapsed: false }));
       setOpenTaskRequest({ id: result.id, token });
@@ -260,58 +240,6 @@ export function WorkbenchApp() {
     } else if (result.log) {
       setActiveModule("logs"); setOpenLogRequest({ id: result.id, token });
     }
-  }
-
-  function copyBoardTaskToToday(board: ProjectBoard, task: BoardTask) {
-    const id = `board-copy:${task.id}`;
-    if (tasks.some((existing) => existing.id === id)) { toast.info("已在今日待办中"); return; }
-    const priority = { p1: "紧急且重要", p2: "不紧急重要", p3: "紧急不重要", p4: "不紧急不重要" } as const;
-    setTasks((previous) => [...previous, {
-      id, name: task.title, dueDate: todayISO(), createdAt: new Date().toISOString(), done: false,
-      notes: `来源：${board.name} · ${boardPriorities[task.priority].label}\n${task.content}\n${task.notes}\n${task.subtasks.map((item) => [`${item.status === "done" ? "☑" : "☐"} ${item.title}`, boardPriorities[item.priority].short, item.plannedDate && `计划 ${item.plannedDate}`, item.dueDate && `截止 ${item.dueDate}`, item.notes].filter(Boolean).join(" · ")).join("\n")}`,
-      precautions: [], completionLog: "", priority: priority[task.priority], subtasks: [], taskType: "daily", isTodayFocus: true,
-    }]);
-    toast.success("已复制到今日待办");
-  }
-
-  function handleProjectBoardsChange(update: React.SetStateAction<ProjectBoard[]>) {
-    setProjectScheduleData((previous) => {
-      const boards = typeof update === "function" ? update(previous.projectBoards) : update;
-      const nextEvents = schedulesFromProjectChanges(previous.events, previous.projectBoards, boards);
-      return { events: nextEvents, projectBoards: reconcileProjectPlans(boards, previous.events, nextEvents) };
-    });
-  }
-
-  function handleProjectSchedule(link: ProjectTaskLink, time: ProjectScheduleTime, eventId?: string) {
-    try {
-      const next = saveProjectSchedule(projectBoards, events, link, time, eventId);
-      setProjectScheduleData({ projectBoards: next.boards, events: next.events });
-      return true;
-    } catch (error) { toast.error(error instanceof Error ? error.message : "安排失败，请重试。"); return false; }
-  }
-
-  function handleRemoveProjectSchedule(link: ProjectTaskLink, eventId: string) {
-    setProjectScheduleData((previous) => {
-      const next = removeProjectSchedule(previous.projectBoards, previous.events, link, eventId);
-      return { projectBoards: next.boards, events: next.events };
-    });
-  }
-
-  function viewProjectSchedule(event: ScheduleEvent) {
-    setOpenBoardRequest(undefined); setActiveModule("schedule"); setViewMode("week");
-    const date = parseISO(event.date);
-    setCurrentWeekStart(startOfWeek(date, { weekStartsOn: 1 }));
-    if (weekDateRange) setWeekRangeAnchor(date);
-    setOpenEventRequest({ id: event.id, token: Date.now() });
-  }
-
-  function startTaskFocus(target: FocusTarget) {
-    if (focus.state.active) toast.info("当前专注尚未结束");
-    else if (!focus.start({ ...target, goalMinutes: 25 })) return;
-    setDashboardUiPreferences((previous) => ({ ...previous, executionSectionOpen: true, taskConsoleCollapsed: false }));
-    setActiveModule("schedule");
-    setOpenBoardRequest(undefined);
-    requestAnimationFrame(() => document.querySelector('[aria-label="时间与专注"]')?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" }));
   }
 
   async function refreshLogs(currentUser: User) {
@@ -625,7 +553,7 @@ export function WorkbenchApp() {
   function handleAddTask(
     name: string,
     dueDate: string,
-    taskType: LongTask["taskType"] = "long",
+    taskType: TaskType = "long",
   ): string | null {
     const trimmedName = name.trim();
     if (!trimmedName) return null;
@@ -922,10 +850,7 @@ export function WorkbenchApp() {
   }
 
   function handleCreateEvent(event: ScheduleEvent) {
-    setProjectScheduleData((previous) => {
-      const nextEvents = [...previous.events, event];
-      return { events: nextEvents, projectBoards: reconcileProjectPlans(previous.projectBoards, previous.events, nextEvents) };
-    });
+    setEvents((previous) => [...previous, event]);
   }
 
   function handleCreateEvents(nextEvents: ScheduleEvent[]) {
@@ -966,14 +891,6 @@ export function WorkbenchApp() {
     patch: Partial<ScheduleEvent>,
     options?: { scope?: "occurrence" | "future" },
   ) {
-    const projectEvent = events.find((event) => event.id === eventId && event.linkedProjectTask);
-    if (projectEvent) {
-      setProjectScheduleData((previous) => {
-        const nextEvents = previous.events.map((event) => event.id === eventId ? { ...event, ...patch } : event);
-        return { events: nextEvents, projectBoards: reconcileProjectPlans(previous.projectBoards, previous.events, nextEvents) };
-      });
-      return;
-    }
     const isCompleted = patch.isCompleted;
     const title = patch.title;
     const date = patch.date;
@@ -1036,8 +953,6 @@ export function WorkbenchApp() {
     eventId: string,
     options?: { mode?: "single" | "future" | "all" },
   ) {
-    const projectEvent = events.find((event) => event.id === eventId && event.linkedProjectTask);
-    if (projectEvent?.linkedProjectTask) { handleRemoveProjectSchedule(projectEvent.linkedProjectTask, eventId); return; }
     const mode = options?.mode ?? "all";
     const parsed = parseSyntheticEventId(eventId);
     if (parsed) {
@@ -1072,7 +987,7 @@ export function WorkbenchApp() {
     setEvents((prev) => prev.filter((event) => event.id !== eventId));
   }
 
-  const shellClass = "workbench-shell min-h-screen min-w-[1180px] text-stone-950";
+  const shellClass = "workbench-shell min-h-screen min-w-[900px] text-stone-950";
   const browserLoginAvailable = typeof window !== "undefined" && Boolean(window.rcapDesktopAuth?.openBrowserLogin);
 
   if (!isBooted) {
@@ -1145,7 +1060,6 @@ export function WorkbenchApp() {
       redo: history.canRedo ? history.redo : undefined,
       schedule: () => setActiveModule("schedule"),
       logs: () => setActiveModule("logs"),
-      projects: () => setOpenBoardRequest({ boardId: "", token: Date.now() }),
       today: () => { setActiveModule("schedule"); goToToday(); },
       previous: () => { setActiveModule("schedule"); navigateSchedule(-1); },
       next: () => { setActiveModule("schedule"); navigateSchedule(1); },
@@ -1168,7 +1082,7 @@ export function WorkbenchApp() {
           )}
           actions={(
             <>
-          <GlobalSearch events={events} tasks={tasks} logs={logPosts} annualTasks={annualTasks} projects={projectCheckins} shopping={shoppingItems} boards={projectBoards} logsReady={logReady} onLocate={locateSearchResult} />
+          <GlobalSearch events={events} tasks={visibleTasks} logs={logPosts} annualTasks={annualTasks} projects={projectCheckins} shopping={shoppingItems} logsReady={logReady} onLocate={locateSearchResult} />
           <HistoryButtons history={history} />
           <Popover.Root>
             <Popover.Trigger render={<Button variant="ghost" size="icon-sm" aria-label="工作台设置" title="工作台设置" />}><Settings2 /></Popover.Trigger>
@@ -1189,17 +1103,17 @@ export function WorkbenchApp() {
           <WeeklyReportDialog
             currentWeekStart={currentWeekStart}
             events={events}
-            tasks={tasks}
+            tasks={visibleTasks}
             achievements={achievements}
           />
           <EfficiencyAnalysisDialog
             events={events}
-            tasks={tasks}
+            tasks={visibleTasks}
             achievements={achievements}
             logs={logPosts}
           />
           <LLMSettingsButton />
-          <NotionSyncStatus key={user.id} userId={user.id} tasks={tasks} projects={projectCheckins} />
+          <NotionSyncStatus key={user.id} userId={user.id} tasks={visibleTasks} projects={projectCheckins} />
           <Button
             type="button"
             variant="outline"
@@ -1236,8 +1150,6 @@ export function WorkbenchApp() {
                 <WeeklyTimeGrid
                   createRequested={createRequest === "event"}
                   onCreateRequestHandled={() => setCreateRequest(null)}
-                  projectBoards={projectBoards}
-                  onOpenProjectTask={(link) => { setOpenBoardRequest({ ...link, intent: "reveal", token: Date.now() }); setDashboardUiPreferences((previous) => ({ ...previous, projectWorkspaceExpandedTasks: [...new Set([...(previous.projectWorkspaceExpandedTasks ?? []), JSON.stringify([link.boardId, link.taskId])])] })); }}
                   openEventRequest={openEventRequest}
                   onOpenRequestHandled={() => setOpenEventRequest(undefined)}
                   savedCategoryDefs={dashboardUiPreferences.categoryDefs}
@@ -1247,7 +1159,7 @@ export function WorkbenchApp() {
                   currentWeekStart={currentWeekStart}
                   weekRange={displayRangeLabel}
                   events={events}
-                  tasks={tasks}
+                  tasks={visibleTasks}
                   onCreateEvent={handleCreateEvent}
                   onCreateEvents={handleCreateEvents}
                   onCreateDailyTask={(name, date) => handleAddTask(name, date, "daily")}
@@ -1290,20 +1202,13 @@ export function WorkbenchApp() {
                   onCollapse={() => setDashboardUiPreferences((previous) => ({ ...previous, taskConsoleCollapsed: true }))}
                   createRequested={createRequest === "task"}
                   onCreateRequestHandled={() => setCreateRequest(null)}
-                  projectBoardsPanel={(
-                    <ProjectBoardsPanel boards={projectBoards} open={dashboardUiPreferences.projectBoardsSectionOpen !== false}
-                      onOpenChange={(projectBoardsSectionOpen) => setDashboardUiPreferences((previous) => ({ ...previous, projectBoardsSectionOpen }))}
-                      onOpenWorkspace={(boardId) => setOpenBoardRequest({ boardId: boardId ?? "", token: Date.now() })} />
-                  )}
-                  executionPanel={<ExecutionPanel key={user.id} userId={user.id} events={events} tasks={tasks} boards={projectBoards} preferences={dashboardUiPreferences} onPreferencesChange={setDashboardUiPreferences} />}
-                  onStartTaskFocus={(task) => startTaskFocus({ id: `task:${task.id}`, title: task.name, category: "任务" })}
                   userId={user.id}
                   logsReady={logReady && logHistoryAvailable}
                   openCollectionRequest={openCollectionRequest}
                   onCollectionRequestHandled={() => setOpenCollectionRequest(undefined)}
                   openTaskRequest={openTaskRequest}
                   onOpenRequestHandled={() => setOpenTaskRequest(undefined)}
-                  tasks={tasks}
+                  tasks={visibleTasks}
                   events={events}
                   onToggleTask={handleToggleTask}
                   onAddTask={handleAddTask}
@@ -1374,22 +1279,11 @@ export function WorkbenchApp() {
           )}
         </div>
       </div>
-      <Dialog open={Boolean(openBoardRequest)} onOpenChange={(open) => { if (!open) setOpenBoardRequest(undefined); }}>
-        <DialogContent initialFocus={openBoardRequest?.intent === "reveal" ? false : undefined} className="project-dialog h-[calc(100dvh-3rem)] w-[calc(100vw-3rem)] sm:max-w-[1680px] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0">
-          <DialogHeader className="sr-only">
-            <DialogTitle>科研与自学任务表</DialogTitle>
-            <DialogDescription>按项目安排任务、标注内容与记录成果。关闭后回到任务控制台。</DialogDescription>
-          </DialogHeader>
-          <div className="h-full min-h-0 overflow-hidden">
-            {openBoardRequest && <ProjectWorkspace key={`${user.id}:${openBoardRequest.token}`} boards={projectBoards} onChange={handleProjectBoardsChange} events={events} onSaveSchedule={handleProjectSchedule} onRemoveSchedule={handleRemoveProjectSchedule} onViewSchedule={viewProjectSchedule} onCopyToToday={copyBoardTaskToToday} onStartFocus={(board, task) => startTaskFocus(projectFocusTarget(board, task))} initialSelection={openBoardRequest} expandedTasks={dashboardUiPreferences.projectWorkspaceExpandedTasks ?? []} onExpandedTasksChange={(update) => setDashboardUiPreferences((previous) => ({ ...previous, projectWorkspaceExpandedTasks: typeof update === "function" ? update(previous.projectWorkspaceExpandedTasks ?? []) : update }))} />}
-          </div>
-        </DialogContent>
-      </Dialog>
       <FloatingScheduleCard
         key={user.id}
         userId={user.id}
         events={events}
-        tasks={tasks}
+        tasks={visibleTasks}
         preferences={dashboardUiPreferences}
         onOpenEvent={(event) => {
           setActiveModule("schedule");

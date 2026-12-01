@@ -1,11 +1,8 @@
 export const dashboardSections = [
   { id: "daily", title: "日常任务" },
   { id: "research", title: "今日科研进展" },
-  { id: "followup", title: "跟进事项" },
-  { id: "boards", title: "科研与自学" },
   { id: "taskLists", title: "任务与清单" },
   { id: "utilities", title: "项目与生活记录" },
-  { id: "execution", title: "时间与专注" },
 ] as const;
 
 export type DashboardSectionId = typeof dashboardSections[number]["id"];

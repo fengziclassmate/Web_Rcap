@@ -4,7 +4,7 @@ import { format, isSameDay } from "date-fns";
 import { ArrowUpRight, CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { nextEventTiming } from "@/lib/event-timing";
-import { formatMinutes } from "@/lib/execution-insights";
+import { formatMinutes } from "@/lib/date-utils";
 import type { ScheduleEvent } from "@/lib/types";
 
 export function UpNextCard({ next, now, onOpenEvent }: {

@@ -6,7 +6,6 @@ import {
   CalendarDays,
   CalendarRange,
   Check,
-  ChevronDown,
   Pencil,
   Plus,
   ReceiptText,
@@ -16,8 +15,9 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ScheduleDetailHeading } from "@/components/schedule/schedule-detail-heading";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -665,31 +665,21 @@ export function DailyExpensePanel({
         ? "text-rose-600"
         : "text-emerald-700";
   return (
-    <section className="expense-panel border-t border-gray-200 bg-white px-4 py-3 sm:px-6 [&_input]:h-8 [&_[data-slot=select-trigger]]:h-8">
+    <section className="expense-panel schedule-detail-panel border-t border-gray-200 bg-white [&_input]:h-8 [&_[data-slot=select-trigger]]:h-8">
       <Collapsible open={panelOpen} onOpenChange={setPanelOpen}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <CollapsibleTrigger
-            className="group flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
-            aria-label={panelOpen ? `折叠${title}` : `展开${title}`}
-          >
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-950">
-              <WalletCards className="h-4 w-4 text-stone-700" aria-hidden />
-              {title}
-            </h3>
-            <p className="min-w-0 truncate text-xs text-stone-500">
-              {date}
-              {loading ? <span className="ml-2 text-stone-400">同步中</span> : null}
-            </p>
-            <ChevronDown
-              className={`ml-auto h-4 w-4 shrink-0 text-stone-500 transition-transform ${panelOpen ? "" : "-rotate-90"}`}
-              aria-hidden
-            />
-          </CollapsibleTrigger>
-          <Button type="button" size="sm" variant="outline" onClick={() => void loadSummary(date)} disabled={loading} aria-label="刷新花销记录">
-            <RefreshCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-            刷新
-          </Button>
-        </div>
+        <ScheduleDetailHeading
+          title={title}
+          icon={<WalletCards className="size-4" />}
+          summary={<><time dateTime={date}>{date}</time>{loading && <span className="ml-2">同步中</span>}</>}
+          open={panelOpen}
+          action={{
+            text: "刷新",
+            label: "刷新花销记录",
+            icon: <RefreshCw className={`size-3.5 ${loading ? "motion-safe:animate-spin" : ""}`} aria-hidden />,
+            onClick: () => void loadSummary(date),
+            disabled: loading,
+          }}
+        />
 
         <CollapsibleContent className="mt-2 flex w-full flex-col gap-2">
           {contentHeader}

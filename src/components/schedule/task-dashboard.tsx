@@ -49,7 +49,6 @@ import type { Achievement } from "@/lib/achievements";
 import { DailyTaskPanel } from "@/components/schedule/daily-task-panel";
 import { ShoppingList } from "@/components/schedule/shopping-list";
 import { ResearchProgressPanel } from "@/components/schedule/research-progress-panel";
-import { FollowUpPanel } from "@/components/schedule/follow-up-panel";
 import { SortableDashboardSections } from "@/components/schedule/sortable-dashboard-sections";
 import type { LogComposerInput, LogPostRecord } from "@/lib/logs";
 import { cn } from "@/lib/utils";
@@ -59,9 +58,6 @@ type TaskDashboardProps = {
   onCollapse?: () => void;
   createRequested?: boolean;
   onCreateRequestHandled?: () => void;
-  projectBoardsPanel?: React.ReactNode;
-  executionPanel?: React.ReactNode;
-  onStartTaskFocus?: (task: LongTask) => void;
   userId?: string;
   logsReady?: boolean;
   openCollectionRequest?: { id: string; kind: "annual" | "project" | "shopping"; token: number };
@@ -313,9 +309,6 @@ export function TaskDashboard({
   onCollapse,
   createRequested,
   onCreateRequestHandled,
-  projectBoardsPanel,
-  executionPanel,
-  onStartTaskFocus,
   userId,
   logsReady,
   openCollectionRequest,
@@ -720,7 +713,6 @@ export function TaskDashboard({
 
   const openRequestedTask = useEffectEvent(() => {
     const task = tasks.find((item) => item.id === openTaskRequest?.id);
-    if (task?.taskType === "followup") return;
     if (task) handleOpenEdit(task);
     onOpenRequestHandled?.();
   });
@@ -1392,7 +1384,6 @@ export function TaskDashboard({
         sections={[
           { id: "daily", content: (
       <DailyTaskPanel
-        onStartFocus={onStartTaskFocus}
         tasks={tasks}
         events={events}
         onAddTask={(name, dueDate, taskType) => onAddTask(name, dueDate, taskType)}
@@ -1425,19 +1416,6 @@ export function TaskDashboard({
         onOpenLogs={onOpenLogs}
       />
           ) },
-          { id: "followup", content: (
-      <FollowUpPanel
-        tasks={tasks}
-        open={uiPreferences.followUpSectionOpen !== false}
-        onOpenChange={(open) => patchUiPreferences({ followUpSectionOpen: open })}
-        onAdd={(name) => onAddTask(name, "", "followup")}
-        onUpdate={onUpdateTask}
-        onDelete={onDeleteTask}
-        openTaskRequest={openTaskRequest}
-        onOpenRequestHandled={onOpenRequestHandled}
-      />
-          ) },
-          { id: "boards", content: projectBoardsPanel },
           { id: "taskLists", content: (
       <div className="task-dashboard-section dashboard-section-card utility-panel-grid" data-testid="task-list-panel-group">
         <div className="dashboard-panel-toolbar">
@@ -2169,7 +2147,6 @@ export function TaskDashboard({
       </section>
       </div>
           ) },
-          { id: "execution", content: executionPanel },
         ]}
       />
       <Dialog open={routineArchiveOpen} onOpenChange={setRoutineArchiveOpen}>

@@ -1,10 +1,8 @@
 import { normalizeEventTag } from "@/lib/event-tags";
 import { maxWeekRangeDays } from "@/lib/date-utils";
 import { normalizeScheduleTemplates } from "./schedule-templates";
-import { normalizeProjectTaskLink } from "./project-schedule";
 import { getScheduleEventDurationHour } from "./schedule-layout";
 import { defaultDashboardSectionOrder, normalizeDashboardSectionOrder } from "@/lib/dashboard-sections";
-import { normalizeFollowUpStatus } from "@/lib/follow-up";
 import { format } from "date-fns";
 import { normalizeCategoryDefList } from "./categories";
 import { pickRecurrenceOverridePatch, type RecurrenceConfig } from "@/lib/recurrence";
@@ -32,10 +30,6 @@ export const defaultDashboardUiPreferences: DashboardUiPreferences = {
   weekDateRange: null,
   confirmDangerousActions: true,
   dashboardSectionOrder: defaultDashboardSectionOrder,
-  projectBoardsSectionOpen: true,
-  projectWorkspaceExpandedTasks: [],
-  executionSectionOpen: true,
-  followUpSectionOpen: true,
   capacityStartHour: 9,
   capacityEndHour: 22,
   scheduleTemplates: normalizeScheduleTemplates(undefined),
@@ -297,8 +291,8 @@ export function normalizeDashboardUiPreferences(payload: unknown): DashboardUiPr
     ? { beforeDays: range.beforeDays, afterDays: range.afterDays } : null;
   // Only a single open panel represents a saved choice; older layouts opened all panels.
   const taskPanels = (["longTaskSectionOpen", "annualSectionOpen", "shoppingSectionOpen"] as const).filter((key) => value[key] === true);
-  const utilityPanels = (["projectSectionOpen", "routineCheckinSectionOpen", "achievementSectionOpen", "footprintSectionOpen"] as const).filter((key) => value[key] === true);
   const capacityStartHour = Number.isInteger(value.capacityStartHour) && value.capacityStartHour! >= 0 && value.capacityStartHour! < 24 ? value.capacityStartHour! : 9;
+  const utilityPanels = (["projectSectionOpen", "routineCheckinSectionOpen", "achievementSectionOpen", "footprintSectionOpen"] as const).filter((key) => value[key] === true);
   return {
     taskConsoleCollapsed: value.taskConsoleCollapsed === true,
     taskConsolePosition: value.taskConsolePosition === "bottom" ? "bottom" : "right",
@@ -308,12 +302,6 @@ export function normalizeDashboardUiPreferences(payload: unknown): DashboardUiPr
       ? { desktopAppearance: { backgroundOpacity: appearance.backgroundOpacity, cardOpacity: appearance.cardOpacity } } : {}),
     confirmDangerousActions: value.confirmDangerousActions !== false,
     dashboardSectionOrder: normalizeDashboardSectionOrder(value.dashboardSectionOrder),
-    projectBoardsSectionOpen: value.projectBoardsSectionOpen !== false,
-    projectWorkspaceExpandedTasks: Array.isArray(value.projectWorkspaceExpandedTasks)
-      ? [...new Set(value.projectWorkspaceExpandedTasks.filter((item): item is string => typeof item === "string" && item.length > 0))].sort()
-      : [],
-    executionSectionOpen: value.executionSectionOpen !== false,
-    followUpSectionOpen: value.followUpSectionOpen !== false,
     capacityStartHour,
     capacityEndHour: Number.isInteger(value.capacityEndHour) && value.capacityEndHour! > capacityStartHour && value.capacityEndHour! <= 24 ? value.capacityEndHour : Math.max(22, capacityStartHour + 1),
     ...(Array.isArray(value.categoryDefs) ? { categoryDefs: normalizeCategoryDefList(value.categoryDefs) } : {}),
@@ -369,6 +357,7 @@ export function normalizeTasks(payload: unknown): LongTask[] {
     const completedAt =
       normalizeDateTime(value.completedAt) ?? (Boolean(value.done) ? `${dueDate}T23:59:59` : null);
     const abandonedAt = normalizeDateTime(value.abandonedAt) ?? null;
+    const status = value.followUpStatus;
 
     return {
       id: value.id ?? `task-restored-${index}`,
@@ -393,7 +382,7 @@ export function normalizeTasks(payload: unknown): LongTask[] {
           }))
         : [],
       taskType: value.taskType === "followup" ? "followup" : value.taskType === "daily" ? "daily" : "long",
-      ...(value.taskType === "followup" ? { followUpStatus: normalizeFollowUpStatus(value.followUpStatus) } : {}),
+      ...(value.taskType === "followup" ? { followUpStatus: status === "trying" || status === "verifying" || status === "paused" ? status : "pending" } : {}),
       isTodayFocus: Boolean(value.isTodayFocus),
       uncertainty: normalizeTaskUncertainty(value.uncertainty),
     };
@@ -418,6 +407,7 @@ export function normalizeEvents(payload: unknown): ScheduleEvent[] {
   return payload.filter(isRecord).map((event, index) => {
     const value = event as Partial<ScheduleEvent>;
     const recurrence = normalizeRecurrence(value.recurrence);
+    const link = value.linkedProjectTask;
     const overridesRaw = value.recurrenceOverrides;
     const recurrenceOverrides =
       overridesRaw && typeof overridesRaw === "object" && !Array.isArray(overridesRaw)
@@ -437,7 +427,10 @@ export function normalizeEvents(payload: unknown): ScheduleEvent[] {
       isCompleted: Boolean(value.isCompleted),
       category: normalizeScheduleCategory(value.category ?? DEFAULT_SCHEDULE_CATEGORY),
       tag: normalizeEventTag(value.tag),
-      linkedProjectTask: normalizeProjectTaskLink(value.linkedProjectTask),
+      linkedProjectTask: isRecord(link) && typeof link.boardId === "string" && link.boardId && typeof link.taskId === "string" && link.taskId
+        && (link.subtaskId === undefined || (typeof link.subtaskId === "string" && link.subtaskId))
+        ? { boardId: link.boardId, taskId: link.taskId, ...(link.subtaskId ? { subtaskId: link.subtaskId } : {}) }
+        : undefined,
       linkedDailyTaskId:
         typeof value.linkedDailyTaskId === "string" && value.linkedDailyTaskId.length > 0
           ? value.linkedDailyTaskId

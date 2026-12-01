@@ -10,3 +10,8 @@ export function toLocalISODate(date: Date) {
 export function todayISO() {
   return toLocalISODate(new Date());
 }
+
+export function formatMinutes(minutes: number) {
+  const rounded = Math.round(minutes);
+  return rounded < 60 ? `${rounded} 分钟` : `${Math.floor(rounded / 60)} 小时${rounded % 60 ? ` ${rounded % 60} 分钟` : ""}`;
+}

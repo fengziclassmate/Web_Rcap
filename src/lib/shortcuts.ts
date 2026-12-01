@@ -5,7 +5,6 @@ export const shortcutDefinitions = [
   { id: "redo", label: "重做上一步", group: "通用", defaultBinding: "Mod+Shift+KeyZ" },
   { id: "schedule", label: "个人日程", group: "页面导航", defaultBinding: "Alt+Digit1" },
   { id: "logs", label: "动态日志", group: "页面导航", defaultBinding: "Alt+Digit2" },
-  { id: "projects", label: "项目任务表", group: "页面导航", defaultBinding: "Alt+Digit3" },
   { id: "today", label: "回到今天", group: "日程视图", defaultBinding: "Alt+KeyT" },
   { id: "previous", label: "上一天 / 周 / 月", group: "日程视图", defaultBinding: "Alt+ArrowLeft" },
   { id: "next", label: "下一天 / 周 / 月", group: "日程视图", defaultBinding: "Alt+ArrowRight" },

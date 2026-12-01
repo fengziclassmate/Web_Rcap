@@ -25,3 +25,23 @@ export function nextEventTiming(events: ScheduleEvent[], now: Date) {
   if (!next) return null;
   return { ...next, phase: active ? "进行中" : "待开始", conflicts: timings.filter((item) => item.event.id !== next.event.id && item.start < next.end && item.end > next.start).length };
 }
+
+export function remainingScheduleMinutes(events: ScheduleEvent[], now: Date, startHour: number, endHour: number) {
+  const date = format(now, "yyyy-MM-dd");
+  const startMinute = Math.max(startHour * 60, now.getHours() * 60 + now.getMinutes());
+  const endMinute = endHour * 60;
+  if (startMinute >= endMinute) return 0;
+
+  const midnight = parseISO(date).getTime();
+  const intervals = eventTimingsInRange(events, date, date).map(({ start, end }) => ({
+    start: Math.max(startMinute, (start.getTime() - midnight) / 60000),
+    end: Math.min(endMinute, (end.getTime() - midnight) / 60000),
+  })).filter(({ start, end }) => start < end).sort((a, b) => a.start - b.start);
+  let occupied = 0;
+  let coveredUntil = startMinute;
+  for (const { start, end } of intervals) {
+    occupied += Math.max(0, end - Math.max(start, coveredUntil));
+    coveredUntil = Math.max(coveredUntil, end);
+  }
+  return Math.max(0, endMinute - startMinute - occupied);
+}

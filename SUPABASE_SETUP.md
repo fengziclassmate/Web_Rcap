@@ -40,27 +40,6 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=你的 anon public key
 
 完成后，每个用户通过邮箱登录，都会只读写自己的 `schedule_data` 行，账号彼此隔离。
 
-## 科研与自学任务表（2026-10-16）
-
-现有项目需执行 `supabase/migrations/20261016082720_add_project_boards.sql`，为 `schedule_data` 增加 `project_boards` JSONB 字段，继续使用现有 RLS 策略。建议先迁移数据库再部署代码。
-
-若使用 SQL Editor，本次增量迁移为：
-
-```sql
-alter table public.schedule_data
-  add column if not exists project_boards jsonb not null default '[]'::jsonb;
-```
-
-代码先上线时会兼容尚未迁移的数据库：保留项目本机草稿、显示迁移提示，并继续同步原有日程字段。执行迁移后点击工作台顶部的重试，即可提交待同步项目。首次本机登录与真实云端同步需要在配置环境变量和测试账号后验收。
-
-本次迁移已于 2026-10-16 应用到线上 `webRcap` 项目，云端记录版本为 `20261016082720`，仓库文件名与此保持一致。验证结果：新增字段为非空 JSONB，默认值为空数组；原有日程数据行数及 RLS 策略保持不变；线上 Data API 已能读取该字段。
-
-## 专注跨设备同步（2026-10-16）
-
-执行 `supabase/migrations/20261016102614_sync_focus_state.sql`，增加 `schedule_data.focus_state` 非空 JSONB 列及数据形状约束，默认值为 `{"active":null,"sessions":[]}`。计时与历史使用原有账号 RLS 和同步版本检查，不需要新的密钥或 Vercel 环境变量。
-
-该迁移已应用到线上 `webRcap`，版本为 `20261016102614`。已核对结构约束、原有读写策略，并用匿名角色及无对应数据的登录角色验证无法读取其他账号的数据。旧浏览器历史只会在打开新版工作台后上传；未上传的本机记录无法从另一台电脑读取。
-
 ## Notion 双向同步
 
 1. 应用 `add_notion_sync_state` 迁移，部署 `notion-sync` Edge Function。函数用 Vault 中生成的调用密钥自行授权，部署时使用 `--no-verify-jwt`。在 Edge Function Secrets 中设置 `NOTION_SYNC_TOKEN`，来自 Notion 内部连接。该连接需要读取、新增和更新权限，并加入 TodoLists 和每日打卡的原始数据库。

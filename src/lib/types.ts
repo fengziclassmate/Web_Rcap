@@ -18,7 +18,7 @@ export type ScheduleEvent = {
   category: string;
   tag: EventTag;
   linkedDailyTaskId?: string;
-  linkedProjectTask?: import("./project-boards").ProjectTaskLink;
+  linkedProjectTask?: { boardId: string; taskId: string; subtaskId?: string }; // Legacy event metadata
   recurrence?: RecurrenceConfig | null;
   exceptionDates?: string[];
   recurrenceOverrides?: Record<string, RecurrenceInstanceOverride>;
@@ -37,8 +37,7 @@ export type Priority =
   | "\u4e0d\u7d27\u6025\u91cd\u8981"
   | "\u4e0d\u7d27\u6025\u4e0d\u91cd\u8981";
 
-export type TaskType = "daily" | "long" | "followup";
-export type FollowUpStatus = "pending" | "trying" | "verifying" | "paused";
+export type TaskType = "daily" | "long";
 export type DailyTaskSortMode = "time" | "custom";
 
 export type KnowledgeWorkType =
@@ -79,8 +78,8 @@ export type LongTask = {
   completionLog: string;
   priority: Priority;
   subtasks: SubTask[];
-  taskType: TaskType;
-  followUpStatus?: FollowUpStatus;
+  taskType: TaskType | "followup"; // Retain historical records in the shared tasks column.
+  followUpStatus?: "pending" | "trying" | "verifying" | "paused";
   isTodayFocus: boolean;
   uncertainty?: TaskUncertaintyProfile | null;
 };
@@ -152,10 +151,6 @@ export type DashboardUiPreferences = {
   confirmDangerousActions: boolean;
   scheduleTemplates?: import("./schedule-templates").ScheduleTemplate[];
   dashboardSectionOrder?: import("./dashboard-sections").DashboardSectionId[];
-  projectBoardsSectionOpen?: boolean;
-  projectWorkspaceExpandedTasks?: string[];
-  executionSectionOpen?: boolean;
-  followUpSectionOpen?: boolean;
   capacityStartHour?: number;
   capacityEndHour?: number;
   categoryDefs?: import("./categories").ScheduleCategoryDef[];

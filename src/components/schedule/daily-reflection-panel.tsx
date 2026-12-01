@@ -10,8 +10,9 @@ import {
   NotebookPen,
   Send,
 } from "lucide-react";
+import { ScheduleDetailHeading } from "@/components/schedule/schedule-detail-heading";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import {
@@ -172,39 +173,28 @@ export function DailyReflectionPanel({
   }
 
   return (
-    <section className="weekly-reflection border-t border-gray-200 bg-white px-3 py-3 sm:px-4">
+    <section className="weekly-reflection schedule-detail-panel border-t border-gray-200 bg-white">
       <Collapsible open={panelOpen} onOpenChange={setPanelOpen}>
         <div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <NotebookPen className="h-4 w-4 shrink-0 text-stone-700" aria-hidden />
-              <h3 className="text-sm font-semibold text-stone-950">{panelTitle}</h3>
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-600">
-                已记录 {recordedDayCount}/{days.length} 天
-              </span>
-              <span className="hidden items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700 lg:flex">
-                <Heart className="h-3 w-3" aria-hidden />
-                生活日志
-              </span>
-              <span className="hidden items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-800 lg:flex">
-                <FlaskConical className="h-3 w-3" aria-hidden />
-                科研日志
-              </span>
-              <CollapsibleTrigger
-                className="ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-lg text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
-                aria-label={panelOpen ? `折叠${panelTitle}` : `展开${panelTitle}`}
-              >
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${panelOpen ? "" : "-rotate-90"}`}
-                  aria-hidden
-                />
-              </CollapsibleTrigger>
-            </div>
-            <Button type="button" size="sm" variant="ghost" onClick={onOpenLogs}>
-              打开动态日志
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
-            </Button>
-          </div>
+          <ScheduleDetailHeading
+            title={panelTitle}
+            icon={<NotebookPen className="size-4" />}
+            summary={`已记录 ${recordedDayCount}/${days.length} 天`}
+            legend={(
+              <>
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
+                  <Heart className="size-3" aria-hidden />
+                  生活日志
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">
+                  <FlaskConical className="size-3" aria-hidden />
+                  科研日志
+                </span>
+              </>
+            )}
+            open={panelOpen}
+            action={{ text: "打开动态日志", icon: <ArrowUpRight className="size-3.5" aria-hidden />, onClick: onOpenLogs }}
+          />
 
           <CollapsibleContent>
             <div

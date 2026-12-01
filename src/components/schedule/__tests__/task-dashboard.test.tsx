@@ -154,7 +154,7 @@ describe("TaskDashboard task list sections", () => {
     expect(screen.queryByRole("button", { name: "目标与项目" })).toBeNull();
     expect(screen.queryByRole("button", { name: "生活记录" })).toBeNull();
     expect(screen.getByPlaceholderText("添加日常任务")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "跟进事项" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /时间与专注|跟进事项|科研与自学/ })).toBeNull();
     const tasks = within(screen.getByRole("group", { name: "任务与清单" }));
     const utilities = within(screen.getByRole("group", { name: "项目与生活记录" }));
     expect(tasks.getAllByRole("button")).toHaveLength(3);
@@ -251,7 +251,6 @@ describe("TaskDashboard task list sections", () => {
         taskListGroup,
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).not.toBe(0);
-    expect(screen.getByRole("region", { name: "跟进事项" }).compareDocumentPosition(taskListGroup) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
 
     fireEvent.click(addButton);
     expect(screen.getByRole("dialog")).toBeTruthy();

@@ -1,7 +1,5 @@
 import type { FootprintItem, AnnualTask, DashboardUiPreferences, LongTask, ProjectCheckin, ScheduleEvent, ShoppingItem } from "@/lib/types";
 import type { Achievement } from "@/lib/achievements";
-import { normalizeProjectBoards, type ProjectBoard } from "@/lib/project-boards";
-import { normalizeFocusState, type FocusState } from "@/lib/execution-insights";
 import {
   defaultDashboardUiPreferences,
   normalizeAchievements,
@@ -25,8 +23,6 @@ export type PersistedSchedulePayload = {
   project_checkins: ProjectCheckin[];
   footprints: FootprintItem[];
   achievements: Achievement[];
-  project_boards?: ProjectBoard[];
-  focus_state?: FocusState;
   ui_preferences: DashboardUiPreferences;
 };
 
@@ -47,8 +43,6 @@ export function normalizePersistedSchedulePayload(
     project_checkins: normalizeProjectCheckins(value.project_checkins),
     footprints: normalizeFootprints(value.footprints),
     achievements: normalizeAchievements(value.achievements),
-    project_boards: normalizeProjectBoards(value.project_boards),
-    focus_state: normalizeFocusState(value.focus_state),
     ui_preferences: normalizeDashboardUiPreferences(value.ui_preferences),
   };
 }
@@ -110,7 +104,15 @@ export function writePendingScheduleDraft(key: string, payload: PersistedSchedul
 
 export function clearAcknowledgedScheduleDraft(key: string, originalRaw?: string) {
   try {
-    if (originalRaw === undefined || localStorage.getItem(key) === originalRaw) localStorage.removeItem(key);
+    const raw = localStorage.getItem(key);
+    if (!raw || (originalRaw !== undefined && raw !== originalRaw)) return;
+    const { payload, base } = JSON.parse(raw);
+    // Acknowledging the remaining schedule changes must preserve unsynced retired records.
+    const retired = Object.fromEntries(Object.entries({ project_boards: [], focus_state: { active: null, sessions: [] } })
+      .filter(([field, fallback]) => payload?.[field] !== undefined && JSON.stringify(payload[field]) !== JSON.stringify(base?.[field] ?? fallback))
+      .map(([field]) => [field, payload[field]]));
+    if (Object.keys(retired).length) localStorage.setItem(key.replace("schedule-pending-draft:", "schedule-retired-module-draft:"), JSON.stringify(retired));
+    localStorage.removeItem(key);
   } catch { /* A retained acknowledged draft is harmless and can be retried. */ }
 }
 
@@ -119,7 +121,10 @@ export function writeScheduleBackupToLocal(userId: string, payload: PersistedSch
   const storageKey = getScheduleBackupStorageKey(userId);
   try {
     const raw = localStorage.getItem(storageKey);
-    const existing = raw ? JSON.parse(raw) : null;
+    let existing: unknown;
+    if (raw) {
+      try { existing = JSON.parse(raw); } catch { /* Replace malformed backups only. */ }
+    }
     const preservedFields =
       existing && typeof existing === "object" && !Array.isArray(existing)
         ? existing as Record<string, unknown>
@@ -127,12 +132,7 @@ export function writeScheduleBackupToLocal(userId: string, payload: PersistedSch
     localStorage.setItem(storageKey, JSON.stringify({ ...preservedFields, ...payload, ...(metadata ? { _sync: metadata } : {}) }));
     return true;
   } catch {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify({ ...payload, ...(metadata ? { _sync: metadata } : {}) }));
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
 
