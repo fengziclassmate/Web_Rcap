@@ -21,19 +21,18 @@
   border-style: dashed;
 }
 .schedule-event-card[data-completed="true"]::before {
+  --schedule-completed-stripe-spacing: 11px;
   content: "";
   position: absolute;
-  inset-inline-end: 5px;
-  bottom: 10px;
-  width: 28px;
-  border-top: 1px dashed var(--schedule-muted);
-  transform: rotate(-28deg);
-  opacity: 0.6;
+  inset: 0;
+  border-radius: inherit;
+  background-image: repeating-linear-gradient(152deg, var(--schedule-muted) 0 1px, transparent 1px var(--schedule-completed-stripe-spacing));
+  mask-image: repeating-linear-gradient(62deg, black 0 4px, transparent 4px 8px);
+  opacity: 0.33;
   pointer-events: none;
 }
 .schedule-event-card[data-completed="true"][data-density="micro"]::before {
-  bottom: 5px;
-  width: 14px;
+  --schedule-completed-stripe-spacing: 6px;
 }
 .schedule-event-card:has([data-inline-editor]) { overflow: visible; z-index: 90 !important; }
 .schedule-event-card:has([data-inline-editor]) :is([data-resize-handle], .schedule-overlap-add) { pointer-events: none; opacity: 0; }
