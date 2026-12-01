@@ -14,6 +14,12 @@
   --schedule-link: #0d74ce;
   --schedule-success: #218358;
 }
+.schedule-event-card[data-completed="true"] {
+  --schedule-card-fill: 18%;
+  --schedule-card-border-color: var(--schedule-muted);
+  border-width: 1px;
+  border-style: dashed;
+}
 .schedule-event-card:has([data-inline-editor]) { overflow: visible; z-index: 90 !important; }
 .schedule-event-card:has([data-inline-editor]) :is([data-resize-handle], .schedule-overlap-add) { pointer-events: none; opacity: 0; }
 .schedule-event-selected { outline: 2px solid var(--schedule-focus); outline-offset: -1px; }

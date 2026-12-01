@@ -2232,11 +2232,12 @@ export function WeeklyTimeGrid({
                           return (
                             <div
                               key={event.segmentId}
-                              className={`schedule-event-card pointer-events-auto absolute group flex min-h-0 flex-col overflow-hidden rounded-md border-[0.5px] text-left text-xs ${getCategoryColor(categories, event.category)} ${event.isCompleted ? "border-dashed" : ""} ${selectedEventIds.has(event.id) ? "schedule-event-selected" : ""}`}
+                              className={`schedule-event-card pointer-events-auto absolute group flex min-h-0 flex-col overflow-hidden rounded-md border-[0.5px] text-left text-xs ${getCategoryColor(categories, event.category)} ${selectedEventIds.has(event.id) ? "schedule-event-selected" : ""}`}
                               style={{ ...getEventStyle(visualEvent), ...categoryCardStyle(categoryVisual.hex), ...(dragPreviewIds.has(event.id) ? { opacity: 0.4 } : {}) }}
                               data-density={microCard ? "micro" : compactCard ? "compact" : "regular"}
                               data-schedule-card
                               data-schedule-event-id={event.id}
+                              data-completed={event.isCompleted || undefined}
                               data-selected={selectedEventIds.has(event.id) || undefined}
                               draggable={resizeState?.eventId !== event.id && editingCardEventId !== event.id}
                               onPointerDown={(pointerEvent) => {

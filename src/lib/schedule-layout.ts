@@ -44,8 +44,14 @@ export function getCenteredScrollTop({
   );
 }
 
+function scheduleMinute(hour: number) {
+  // The grid displays whole minutes. Binary fractions of an hour can otherwise make adjacent times overlap.
+  return Math.round(hour * minutesPerHour);
+}
+
 export function doScheduleEventsOverlap(a: ScheduleEvent, b: ScheduleEvent) {
-  return a.startHour < b.endHour && b.startHour < a.endHour;
+  return scheduleMinute(a.startHour) < scheduleMinute(b.endHour)
+    && scheduleMinute(b.startHour) < scheduleMinute(a.endHour);
 }
 
 function isCrossDayScheduleEvent(event: Pick<ScheduleEvent, "startHour" | "endHour">) {
@@ -300,27 +306,28 @@ export function toSourceScheduleEvent<TEvent extends ScheduleEvent>(
 
 function sortScheduleEvents<TEvent extends ScheduleEvent>(events: TEvent[]) {
   return [...events].sort((a, b) => {
-    if (a.startHour !== b.startHour) return a.startHour - b.startHour;
-    if (a.endHour !== b.endHour) return b.endHour - a.endHour;
-    return a.id.localeCompare(b.id);
+    return scheduleMinute(a.startHour) - scheduleMinute(b.startHour)
+      || scheduleMinute(b.endHour) - scheduleMinute(a.endHour)
+      || a.id.localeCompare(b.id);
   });
 }
 
 function splitConflictGroups<TEvent extends ScheduleEvent>(sortedEvents: TEvent[]) {
   const groups: TEvent[][] = [];
   let currentGroup: TEvent[] = [];
-  let currentGroupEndHour = -Infinity;
+  let currentGroupEndMinute = -Infinity;
 
   sortedEvents.forEach((event) => {
-    if (currentGroup.length === 0 || event.startHour < currentGroupEndHour) {
+    const endMinute = scheduleMinute(event.endHour);
+    if (currentGroup.length === 0 || scheduleMinute(event.startHour) < currentGroupEndMinute) {
       currentGroup.push(event);
-      currentGroupEndHour = Math.max(currentGroupEndHour, event.endHour);
+      currentGroupEndMinute = Math.max(currentGroupEndMinute, endMinute);
       return;
     }
 
     groups.push(currentGroup);
     currentGroup = [event];
-    currentGroupEndHour = event.endHour;
+    currentGroupEndMinute = endMinute;
   });
 
   if (currentGroup.length > 0) {
@@ -334,17 +341,18 @@ export function layoutOverlappingScheduleEvents<TEvent extends ScheduleEvent>(
   dayEvents: TEvent[],
 ): PositionedScheduleEvent<TEvent>[] {
   return splitConflictGroups(sortScheduleEvents(dayEvents)).flatMap((group, groupIndex) => {
-    const laneEndHours: number[] = [];
+    const laneEndMinutes: number[] = [];
     const positioned = group.map((event) => {
-      let lane = laneEndHours.findIndex((laneEndHour) => event.startHour >= laneEndHour);
+      const startMinute = scheduleMinute(event.startHour);
+      let lane = laneEndMinutes.findIndex((endMinute) => startMinute >= endMinute);
       if (lane === -1) {
-        lane = laneEndHours.length;
+        lane = laneEndMinutes.length;
       }
 
-      laneEndHours[lane] = event.endHour;
+      laneEndMinutes[lane] = scheduleMinute(event.endHour);
       return { event, lane };
     });
-    const laneCount = Math.max(1, laneEndHours.length);
+    const laneCount = Math.max(1, laneEndMinutes.length);
     const conflictGroupId = `group-${groupIndex}`;
 
     return positioned.map(({ event, lane }) => ({

@@ -105,6 +105,19 @@ describe("schedule event layout", () => {
     ).toBe(false);
   });
 
+  it("keeps a moved event at full width beside an adjacent event with a fractional time remainder", () => {
+    const dragged = event({ id: "dragged", startHour: 9, endHour: 9.5 });
+    const next = event({ id: "next", startHour: 14.499999999999998, endHour: 17 + 40 / 60 });
+    const [moved] = moveScheduleEvents([dragged], dragged.id, dragged.date, next.date, 14);
+
+    expect(moved).toMatchObject({ startHour: 14, endHour: 14.5 });
+    expect(doScheduleEventsOverlap(moved, next)).toBe(false);
+    expect(
+      layoutOverlappingScheduleEvents([moved, next].flatMap((item) => splitScheduleEventByDay(item)))
+        .map((item) => [item.id, item.laneCount]),
+    ).toEqual([["dragged", 1], ["next", 1]]);
+  });
+
   it("places a short event immediately after an occupied target interval", () => {
     expect(
       findNextAvailableScheduleSlot({
@@ -181,6 +194,20 @@ describe("schedule event layout", () => {
       ["a", 0, 2],
       ["b", 1, 2],
       ["c", 0, 2],
+    ]);
+  });
+
+  it("reuses the same lane for adjacent events when a third event overlaps both", () => {
+    const positioned = layoutOverlappingScheduleEvents([
+      event({ id: "first", startHour: 14, endHour: 14.5 }),
+      event({ id: "overlap", startHour: 14 + 20 / 60, endHour: 15 }),
+      event({ id: "next", startHour: 14.499999999999998, endHour: 17 + 40 / 60 }),
+    ]);
+
+    expect(positioned.map((item) => [item.id, item.lane, item.laneCount])).toEqual([
+      ["first", 0, 2],
+      ["overlap", 1, 2],
+      ["next", 0, 2],
     ]);
   });
 
