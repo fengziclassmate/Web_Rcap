@@ -39,7 +39,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { EventTag, ScheduleEvent, WeekDateRange } from "@/lib/types";
+import type { EventTag, LongTask, ScheduleEvent, WeekDateRange } from "@/lib/types";
 import type { ProjectBoard, ProjectTaskLink } from "@/lib/project-boards";
 import { resolveProjectTask } from "@/lib/project-schedule";
 import { ProjectTaskPicker } from "@/components/projects/project-task-picker";
@@ -51,6 +51,7 @@ import { DailyExpensePanel } from "@/components/schedule/daily-expense-panel";
 import { DailyReflectionPanel } from "@/components/schedule/daily-reflection-panel";
 import { ScheduleEventContent } from "@/components/schedule/schedule-event-content";
 import { WeekColumnPicker } from "@/components/schedule/week-column-picker";
+import { WeekDayChecklist } from "@/components/schedule/week-day-checklist";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -190,10 +191,12 @@ type WeeklyTimeGridProps = {
   currentWeekStart: Date;
   weekRange: string;
   events: ScheduleEvent[];
+  tasks?: readonly LongTask[];
   projectBoards?: ProjectBoard[];
   onCreateEvent: (event: ScheduleEvent) => void;
   onCreateEvents?: (events: ScheduleEvent[]) => void;
   onCreateDailyTask: (name: string, dueDate: string) => string | null;
+  onToggleDailyTask?: (id: string) => void;
   onUpdateEvent: (
     eventId: string,
     patch: Partial<ScheduleEvent>,
@@ -276,6 +279,7 @@ const minuteOptions = Array.from({ length: 60 }, (_, minute) => minute);
 const quickMinuteOptions = Array.from({ length: 12 }, (_, index) => index * 5);
 const emptySelectedEventIds = new Set<string>();
 const emptyLogPosts: LogPostRecord[] = [];
+const emptyTasks: readonly LongTask[] = [];
 const allWeekdays = [1, 2, 3, 4, 5, 6, 0];
 const compactMoneyFormatter = new Intl.NumberFormat("zh-CN", {
   minimumFractionDigits: 0,
@@ -535,10 +539,12 @@ export function WeeklyTimeGrid({
   currentWeekStart,
   weekRange,
   events,
+  tasks = emptyTasks,
   projectBoards = [],
   onCreateEvent,
   onCreateEvents,
   onCreateDailyTask,
+  onToggleDailyTask,
   onUpdateEvent,
   onDeleteEvent,
   onPrevWeek,
@@ -923,10 +929,23 @@ export function WeeklyTimeGrid({
     ]));
   }, [timelineDayLayouts, dragPreviewSegments, dragPreviewIds]);
 
+  const showWeekChecklist = viewMode === "week" && Boolean(onToggleDailyTask);
+  const checklistTasksByDate = useMemo(() => {
+    const byDate = new Map<string, LongTask[]>();
+    if (!showWeekChecklist) return byDate;
+    for (const task of tasks) {
+      if (task.taskType !== "daily" || task.abandonedAt || !timelineDateKeys.has(task.dueDate)) continue;
+      const dayTasks = byDate.get(task.dueDate);
+      if (dayTasks) dayTasks.push(task);
+      else byDate.set(task.dueDate, [task]);
+    }
+    return byDate;
+  }, [showWeekChecklist, tasks, timelineDateKeys]);
+
   const timelineDayWidths = useMemo(() => timelineDayLayouts.map((day) => {
     const lanes = day.events.reduce((count, event) => Math.max(count, event.laneCount), 1);
-    return lanes > 1 ? lanes * 112 : 88;
-  }), [timelineDayLayouts]);
+    return Math.max(showWeekChecklist ? 156 : 88, lanes > 1 ? lanes * 112 : 0);
+  }), [showWeekChecklist, timelineDayLayouts]);
   const timelineMinWidth = (viewMode === "day" ? 72 : 56) + timelineDayWidths.reduce((sum, width) => sum + width, 0);
   const timelineGridTemplateColumns = `${viewMode === "day" ? 72 : 56}px ${timelineDayWidths.map((width) => `minmax(${width}px, 1fr)`).join(" ")}`;
 
@@ -2069,18 +2088,36 @@ export function WeeklyTimeGrid({
                     key={day.dateIso}
                     data-day-header={day.dateIso}
                     aria-current={day.dateIso === todayIso ? "date" : undefined}
-                    className={`border-r border-gray-200 px-3 py-2 text-center text-xs font-medium last:border-r-0 ${day.dateIso === todayIso ? "bg-emerald-50 text-emerald-900 shadow-[inset_0_-2px_0_#047857]" : "bg-stone-50 text-stone-600"}`}
+                    className={`border-r border-gray-200 py-2 text-xs font-medium last:border-r-0 ${showWeekChecklist ? "grid grid-cols-[max-content_minmax(0,1fr)] items-start gap-2 px-2 text-left" : "px-3 text-center"} ${day.dateIso === todayIso ? "bg-emerald-50 text-emerald-900 shadow-[inset_0_-2px_0_#047857]" : "bg-stone-50 text-stone-600"}`}
                   >
-                    <div className="flex flex-wrap items-center justify-center gap-1"><span>{format(day.date, "EEE", { locale: zhCN })}<span className="mt-1 block text-[11px] tabular-nums">{format(day.date, "MM/dd")}</span></span>{day.dateIso === todayIso ? <span className="inline-flex shrink-0 whitespace-nowrap rounded bg-emerald-800 px-1 py-0.5 text-[9px] text-white">今天</span> : null}</div>
-                    <div className="mt-1 flex h-4 items-center justify-center text-[11px] tabular-nums text-stone-500">
-                      {day.events.length > 0 ? day.completedCount === day.events.length ? (
-                        <span role="img" aria-label={`${day.dateIso} 全部日程已完成`} title={`全部完成 · ${day.events.length} 项日程`} className="inline-flex items-center justify-center text-emerald-700">
-                          <Check className="size-4" strokeWidth={3} aria-hidden />
+                    <div>
+                      <div className={`flex gap-1 ${showWeekChecklist ? "flex-col items-start" : "flex-wrap items-center justify-center"}`}>
+                        <span>
+                          {format(day.date, "EEE", { locale: zhCN })}
+                          <span className="mt-1 block text-[11px] tabular-nums">{format(day.date, "MM/dd")}</span>
                         </span>
-                      ) : (
-                        <span role="progressbar" aria-label={`${day.dateIso} 日程完成进度`} aria-valuemin={0} aria-valuemax={day.events.length} aria-valuenow={day.completedCount} title="已完成 / 全部日程">{day.completedCount}/{day.events.length}</span>
-                      ) : null}
+                        {day.dateIso === todayIso && (
+                          <span className="inline-flex shrink-0 whitespace-nowrap rounded bg-emerald-800 px-1 py-0.5 text-[9px] text-white">今天</span>
+                        )}
+                      </div>
+                      <div className={`mt-1 flex h-4 items-center text-[11px] tabular-nums text-stone-500 ${showWeekChecklist ? "" : "justify-center"}`}>
+                        {day.events.length > 0 ? day.completedCount === day.events.length ? (
+                          <span role="img" aria-label={`${day.dateIso} 全部日程已完成`} title={`全部完成 · ${day.events.length} 项日程`} className="inline-flex items-center justify-center text-emerald-700">
+                            <Check className="size-4" strokeWidth={3} aria-hidden />
+                          </span>
+                        ) : (
+                          <span role="progressbar" aria-label={`${day.dateIso} 日程完成进度`} aria-valuemin={0} aria-valuemax={day.events.length} aria-valuenow={day.completedCount} title="已完成 / 全部日程">{day.completedCount}/{day.events.length}</span>
+                        ) : null}
+                      </div>
                     </div>
+                    {showWeekChecklist && onToggleDailyTask && (
+                      <WeekDayChecklist
+                        date={day.dateIso}
+                        tasks={checklistTasksByDate.get(day.dateIso) ?? emptyTasks}
+                        onAddTask={onCreateDailyTask}
+                        onToggleTask={onToggleDailyTask}
+                      />
+                    )}
                   </div>
                 ))}
                   </div>

@@ -1247,9 +1247,11 @@ export function WorkbenchApp() {
                   currentWeekStart={currentWeekStart}
                   weekRange={displayRangeLabel}
                   events={events}
+                  tasks={tasks}
                   onCreateEvent={handleCreateEvent}
                   onCreateEvents={handleCreateEvents}
                   onCreateDailyTask={(name, date) => handleAddTask(name, date, "daily")}
+                  onToggleDailyTask={handleToggleTask}
                   onUpdateEvent={handleUpdateEvent}
                   onDeleteEvent={handleDeleteEvent}
                   onPrevWeek={() => navigateSchedule(-1)}

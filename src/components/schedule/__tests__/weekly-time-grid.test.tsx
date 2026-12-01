@@ -6,6 +6,7 @@ import {
   WeeklyTimeGrid,
 } from "@/components/schedule/weekly-time-grid";
 import type { ScheduleEvent } from "@/lib/types";
+import { normalizeTasks } from "@/lib/normalizers";
 import { createProjectBoard } from "@/lib/project-boards";
 import { expandScheduleEvents, updateRecurrenceFuture } from "@/lib/recurrence";
 
@@ -335,6 +336,40 @@ describe("WeeklyTimeGrid interactions", () => {
     expect(onDeleteEvent).not.toHaveBeenCalled();
     rerenderGrid({ visibleWeekdays: [3, 5, 0], viewMode: "day" });
     expect(container.querySelector('[data-schedule-event-id="event-1"]')).toBeTruthy();
+  });
+
+  it("shows, adds and toggles date-specific daily tasks in the week header", () => {
+    const onCreateDailyTask = vi.fn(() => "created-task");
+    const onToggleDailyTask = vi.fn();
+    const monday = "2026-07-27";
+    const tuesday = "2026-07-28";
+    const tasks = normalizeTasks([
+      { id: "monday", name: "核对材料", taskType: "daily", dueDate: monday },
+      { id: "tuesday", name: "整理笔记", taskType: "daily", dueDate: tuesday, done: true, completedAt: "2026-07-29T12:00:00Z" },
+      { id: "abandoned", name: "已放弃任务", taskType: "daily", dueDate: tuesday, abandonedAt: "2026-07-28T12:00:00Z" },
+      { id: "long", name: "长期任务", taskType: "long", dueDate: tuesday },
+    ]);
+    const { container, rerenderGrid } = renderGrid({ onCreateDailyTask });
+    rerenderGrid({ tasks, onToggleDailyTask });
+
+    const mondayHeader = within(container.querySelector<HTMLElement>(`[data-day-header="${monday}"]`)!);
+    const tuesdayHeader = within(container.querySelector<HTMLElement>(`[data-day-header="${tuesday}"]`)!);
+    const mondayList = within(mondayHeader.getByRole("list", { name: `${monday} 任务清单` }));
+    const tuesdayList = within(tuesdayHeader.getByRole("list", { name: `${tuesday} 任务清单` }));
+    expect(mondayList.getByRole("checkbox", { name: "核对材料", checked: false })).toBeTruthy();
+    expect(mondayList.getAllByRole("checkbox")).toHaveLength(1);
+    const completedTask = tuesdayList.getByRole("checkbox", { name: "整理笔记", checked: true });
+    expect(tuesdayList.getAllByRole("checkbox")).toHaveLength(1);
+    fireEvent.click(completedTask);
+    expect(onToggleDailyTask).toHaveBeenCalledExactlyOnceWith("tuesday");
+
+    fireEvent.change(mondayHeader.getByRole("textbox", { name: `${monday} 任务名称` }), { target: { value: " 准备会议 " } });
+    fireEvent.click(mondayHeader.getByRole("button", { name: `${monday} 添加任务` }));
+    expect(onCreateDailyTask).toHaveBeenCalledExactlyOnceWith("准备会议", monday);
+
+    rerenderGrid({ tasks, onToggleDailyTask, viewMode: "day" });
+    expect(screen.queryByRole("list", { name: `${monday} 任务清单` })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: `${monday} 任务名称` })).toBeNull();
   });
 
   it("clears the selected set after hiding a date column", () => {
