@@ -30,6 +30,16 @@ function setup(patch: Partial<ScheduleEvent> = {}, durationHour = 1, dense = fal
 }
 
 describe("schedule card information", () => {
+  it.each([0.25, 0.75, 1, 2, 3])("keeps the time and title in the same row for a %s-hour card", (duration) => {
+    setup({ isCompleted: true }, duration, true);
+    const time = screen.getByRole("button", { name: `查看 ${event.title} 完整信息` });
+    const title = screen.getByRole("button", { name: `修改 ${event.title} 标题` });
+    const row = time.closest(".schedule-event-time-row");
+    expect(row?.contains(title)).toBe(true);
+    expect(title.title).toBe(event.title);
+    expect(row?.contains(screen.getByRole("button", { name: `编辑 ${event.title} 补充信息` }))).toBe(false);
+  });
+
   it.each([0.75, 80 / 60 - 35 / 60])("uses available space for a %s-hour block and handles minute rounding", (duration) => {
     const { container } = setup({}, duration);
     expect(container.querySelector("[data-micro]")).toBeNull();

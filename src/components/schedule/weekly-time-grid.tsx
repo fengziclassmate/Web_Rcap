@@ -935,8 +935,9 @@ export function WeeklyTimeGrid({
   }, [showWeekChecklist, tasks, timelineDateKeys]);
 
   const timelineDayWidths = useMemo(() => timelineDayLayouts.map((day) => {
-    const lanes = day.events.reduce((count, event) => Math.max(count, event.laneCount), 1);
-    return Math.max(showWeekChecklist ? 156 : 88, lanes > 1 ? lanes * 112 : 0);
+    // Leave room for the full time range, completion mark and a readable title in each lane.
+    const lanes = day.events.reduce((count, event) => Math.max(count, event.laneCount), 0);
+    return Math.max(showWeekChecklist ? 156 : 88, lanes * 144);
   }), [showWeekChecklist, timelineDayLayouts]);
   const timelineMinWidth = (viewMode === "day" ? 72 : 56) + timelineDayWidths.reduce((sum, width) => sum + width, 0);
   const timelineGridTemplateColumns = `${viewMode === "day" ? 72 : 56}px ${timelineDayWidths.map((width) => `minmax(${width}px, 1fr)`).join(" ")}`;

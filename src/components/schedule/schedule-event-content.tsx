@@ -89,7 +89,7 @@ export function ScheduleEventContent({ event, timeLabel, fullTimeLabel, category
     }
   }
 
-  const titleControl = editor?.field === "title" ? (
+  const heading = editor?.field === "title" ? (
     <input
       autoFocus
       data-inline-title-editor
@@ -105,18 +105,31 @@ export function ScheduleEventContent({ event, timeLabel, fullTimeLabel, category
       onKeyDown={handleEditorKeyDown}
     />
   ) : (
-    <button
-      type="button"
-      className="schedule-event-title relative z-20 min-w-0 truncate text-left text-xs font-semibold"
-      aria-label={`修改 ${event.title} 标题`}
-      title={event.title}
-      onClick={(mouseEvent) => {
-        mouseEvent.stopPropagation();
-        beginEditing("title");
-      }}
-    >
-      {event.title}
-    </button>
+    <div className="schedule-event-time-row relative flex min-w-0 shrink-0 items-center gap-1">
+      <Popover.Trigger
+        openOnHover
+        delay={250}
+        closeDelay={150}
+        className="schedule-event-time relative z-20 shrink-0 whitespace-nowrap text-left text-xs tabular-nums"
+        aria-label={`查看 ${event.title} 完整信息`}
+        title="查看完整信息"
+      >
+        {timeLabel}
+      </Popover.Trigger>
+      {event.isCompleted ? <Check className="schedule-event-completed size-3 shrink-0" aria-label="已完成" /> : null}
+      <button
+        type="button"
+        className="schedule-event-title relative z-20 min-w-0 flex-1 truncate text-left text-xs font-semibold"
+        aria-label={`修改 ${event.title} 标题`}
+        title={event.title}
+        onClick={(mouseEvent) => {
+          mouseEvent.stopPropagation();
+          beginEditing("title");
+        }}
+      >
+        {event.title}
+      </button>
+    </div>
   );
 
   return (
@@ -124,9 +137,7 @@ export function ScheduleEventContent({ event, timeLabel, fullTimeLabel, category
       <div
         className="schedule-event-content relative flex min-h-0 min-w-0 flex-1 flex-col text-xs"
         data-micro={micro || undefined}
-        data-compact={durationMinutes < 60 || undefined}
         data-dense={dense || undefined}
-        data-editing-notes={editor?.field === "notes" || undefined}
         onClickCapture={(mouseEvent) => {
           if (!(mouseEvent.ctrlKey || mouseEvent.metaKey) || (mouseEvent.target as HTMLElement).closest("[data-inline-editor]")) return;
           mouseEvent.preventDefault();
@@ -141,20 +152,7 @@ export function ScheduleEventContent({ event, timeLabel, fullTimeLabel, category
           aria-label={`打开 ${event.title} 编辑窗口`}
           onClick={onOpenEdit}
         />
-        <div className="schedule-event-time-row relative flex min-w-0 items-center gap-1">
-          <Popover.Trigger
-            openOnHover
-            delay={250}
-            closeDelay={150}
-            className="schedule-event-time relative z-20 shrink-0 whitespace-nowrap text-left text-xs tabular-nums"
-            aria-label={`查看 ${event.title} 完整信息`}
-            title="查看完整信息"
-          >
-            {timeLabel}
-          </Popover.Trigger>
-          {event.isCompleted ? <Check className="schedule-event-completed size-3 shrink-0" aria-label="已完成" /> : null}
-        </div>
-        {titleControl}
+        {heading}
         {editor?.field === "notes" ? (
           <textarea
             autoFocus
