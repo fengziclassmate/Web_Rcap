@@ -2,7 +2,7 @@ import { normalizeEventTag } from "@/lib/event-tags";
 import { maxWeekRangeDays } from "@/lib/date-utils";
 import { normalizeScheduleTemplates } from "./schedule-templates";
 import { getScheduleEventDurationHour } from "./schedule-layout";
-import { defaultDashboardSectionOrder, normalizeDashboardSectionOrder } from "@/lib/dashboard-sections";
+import { defaultDashboardSectionOrder, normalizeDashboardSectionOrder, readDashboardPanel } from "@/lib/dashboard-sections";
 import { format } from "date-fns";
 import { normalizeCategoryDefList } from "./categories";
 import { pickRecurrenceOverridePatch, type RecurrenceConfig } from "@/lib/recurrence";
@@ -289,10 +289,8 @@ export function normalizeDashboardUiPreferences(payload: unknown): DashboardUiPr
   const range = value.weekDateRange;
   const weekDateRange = range && [range.beforeDays, range.afterDays].every((days) => Number.isInteger(days) && days >= 0 && days <= maxWeekRangeDays)
     ? { beforeDays: range.beforeDays, afterDays: range.afterDays } : null;
-  // Only a single open panel represents a saved choice; older layouts opened all panels.
-  const taskPanels = (["longTaskSectionOpen", "annualSectionOpen", "shoppingSectionOpen"] as const).filter((key) => value[key] === true);
+  const panel = readDashboardPanel(value);
   const capacityStartHour = Number.isInteger(value.capacityStartHour) && value.capacityStartHour! >= 0 && value.capacityStartHour! < 24 ? value.capacityStartHour! : 9;
-  const utilityPanels = (["projectSectionOpen", "routineCheckinSectionOpen", "achievementSectionOpen", "footprintSectionOpen"] as const).filter((key) => value[key] === true);
   return {
     taskConsoleCollapsed: value.taskConsoleCollapsed === true,
     taskConsolePosition: value.taskConsolePosition === "bottom" ? "bottom" : "right",
@@ -310,12 +308,9 @@ export function normalizeDashboardUiPreferences(payload: unknown): DashboardUiPr
       ? value.timeGranularity as DashboardUiPreferences["timeGranularity"]
       : 60,
     dailyTaskSortMode: value.dailyTaskSortMode === "custom" ? "custom" : "time",
-    annualSectionOpen:
-      taskPanels.length === 1 && value.annualSectionOpen === true,
-    shoppingSectionOpen:
-      taskPanels.length === 1 && value.shoppingSectionOpen === true,
-    longTaskSectionOpen:
-      taskPanels.length === 1 && value.longTaskSectionOpen === true,
+    annualSectionOpen: panel === "annual",
+    shoppingSectionOpen: panel === "shopping",
+    longTaskSectionOpen: panel === "long",
     completedSectionOpen:
       typeof value.completedSectionOpen === "boolean" ? value.completedSectionOpen : true,
     dailyTaskSectionOpen:
@@ -324,14 +319,10 @@ export function normalizeDashboardUiPreferences(payload: unknown): DashboardUiPr
       typeof value.deadlineRadarSectionOpen === "boolean" ? value.deadlineRadarSectionOpen : true,
     dailyArchiveSectionOpen:
       typeof value.dailyArchiveSectionOpen === "boolean" ? value.dailyArchiveSectionOpen : false,
-    projectSectionOpen:
-      utilityPanels.length === 1 && value.projectSectionOpen === true,
-    routineCheckinSectionOpen:
-      utilityPanels.length === 1 && value.routineCheckinSectionOpen === true,
-    achievementSectionOpen:
-      utilityPanels.length === 1 && value.achievementSectionOpen === true,
-    footprintSectionOpen:
-      utilityPanels.length === 1 && value.footprintSectionOpen === true,
+    projectSectionOpen: panel === "project",
+    routineCheckinSectionOpen: panel === "routine",
+    achievementSectionOpen: panel === "achievement",
+    footprintSectionOpen: panel === "footprint",
     expandedTasks: Array.isArray(value.expandedTasks)
       ? value.expandedTasks.filter((item): item is string => typeof item === "string")
       : [],

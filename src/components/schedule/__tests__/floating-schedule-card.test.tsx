@@ -34,7 +34,8 @@ describe("floating schedule window", () => {
     const panel = within(await screen.findByRole("complementary", { name: "日程悬浮窗口" }));
     fireEvent.click(panel.getByRole("button", { name: "今日待办" }));
     expect(panel.getByText("提前准备下周汇报")).toBeTruthy();
-    expect(panel.getByText("重点任务 · 2026-10-15 到期")).toBeTruthy();
+    expect(panel.getByText("重点任务")).toBeTruthy();
+    expect(panel.getByText("2026-10-15 到期")).toBeTruthy();
   });
   it("shows chosen task times and orders today's tasks by them", async () => {
     const timedTasks = normalizeTasks([
@@ -44,7 +45,9 @@ describe("floating schedule window", () => {
     render(<FloatingScheduleCard userId="account-a" events={[]} tasks={timedTasks} preferences={defaultDashboardUiPreferences} onOpenEvent={vi.fn()} onOpenTask={vi.fn()} onToggleTask={vi.fn()} />);
     const panel = within(await screen.findByRole("complementary", { name: "日程悬浮窗口" }));
     fireEvent.click(panel.getByRole("button", { name: "今日待办" }));
-    expect(panel.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["早间任务今天到期 · 08:05", "下午任务今天到期 · 15:30"]);
+    const [early, late] = panel.getAllByRole("listitem");
+    expect(within(early).getByRole("button", { name: "早间任务 今天到期 08:05" })).toBeTruthy();
+    expect(within(late).getByRole("button", { name: "下午任务 今天到期 15:30" })).toBeTruthy();
   });
 
   it("uses the visible viewport when the desktop page overflows a phone screen", async () => {

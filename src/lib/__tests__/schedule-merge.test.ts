@@ -15,23 +15,24 @@ describe("concurrent schedule changes", () => {
       expect(JSON.stringify(merged.value.ui_preferences)).toBe(JSON.stringify(normalizePersistedSchedulePayload(merged.value)!.ui_preferences));
     }
   });
-  it("merges each panel row as one choice when devices open different panels", () => {
+  it("merges a panel switch as one choice when devices open different task panels", () => {
     const base = snapshot([]);
     const local = { ...base, ui_preferences: { ...base.ui_preferences, shoppingSectionOpen: true } };
     const remote = { ...base, ui_preferences: { ...base.ui_preferences, annualSectionOpen: true } };
     const merged = mergeScheduleChanges(base, local, remote);
     expect(merged.value.ui_preferences).toMatchObject({ shoppingSectionOpen: true, annualSectionOpen: false, longTaskSectionOpen: false });
-    expect(merged.conflicts).toEqual(["schedule.ui_preferences.taskListPanel"]);
+    expect(merged.conflicts).toEqual(["schedule.ui_preferences.dashboardPanel"]);
     expect(mergeScheduleChanges(base, local, remote, "remote").value.ui_preferences).toMatchObject({ shoppingSectionOpen: false, annualSectionOpen: true });
   });
 
-  it("keeps independent panel choices from different rows", () => {
+  it("keeps only one panel when devices choose different modules", () => {
     const base = snapshot([]);
     const local = { ...base, ui_preferences: { ...base.ui_preferences, shoppingSectionOpen: true } };
     const remote = { ...base, ui_preferences: { ...base.ui_preferences, footprintSectionOpen: true } };
     const merged = mergeScheduleChanges(base, local, remote);
-    expect(merged.conflicts).toEqual([]);
-    expect(merged.value.ui_preferences).toMatchObject({ shoppingSectionOpen: true, footprintSectionOpen: true, annualSectionOpen: false, projectSectionOpen: false });
+    expect(merged.conflicts).toEqual(["schedule.ui_preferences.dashboardPanel"]);
+    expect(merged.value.ui_preferences).toMatchObject({ shoppingSectionOpen: true, footprintSectionOpen: false, annualSectionOpen: false, projectSectionOpen: false });
+    expect(mergeScheduleChanges(base, local, remote, "remote").value.ui_preferences).toMatchObject({ shoppingSectionOpen: false, footprintSectionOpen: true });
     expect(JSON.stringify(merged.value.ui_preferences)).toBe(JSON.stringify(normalizePersistedSchedulePayload(merged.value)!.ui_preferences));
   });
 

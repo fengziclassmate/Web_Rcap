@@ -26,7 +26,6 @@ import {
   type AnnualTask,
   type DashboardUiPreferences,
   type FootprintItem,
-  type KnowledgeWorkType,
   type LongTask,
   type Priority,
   type ProjectCheckin,
@@ -34,7 +33,6 @@ import {
   type ShoppingItem,
   type SubTask,
   type TaskType,
-  type TaskUncertaintyLevel,
 } from "@/lib/types";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -52,6 +50,8 @@ import { ResearchProgressPanel } from "@/components/schedule/research-progress-p
 import { SortableDashboardSections } from "@/components/schedule/sortable-dashboard-sections";
 import type { LogComposerInput, LogPostRecord } from "@/lib/logs";
 import { cn } from "@/lib/utils";
+import { createId } from "@/lib/id";
+import { dashboardPanelPreferences, dashboardPanels, readDashboardPanel, type DashboardPanel } from "@/lib/dashboard-sections";
 
 type TaskDashboardProps = {
   layout?: "list" | "masonry";
@@ -165,34 +165,11 @@ type TaskDraft = {
   priority: Priority;
   subtasks: SubTask[];
   newSubtaskName: string;
-  uncertaintyEnabled: boolean;
-  uncertaintyLevel: TaskUncertaintyLevel;
-  workType: KnowledgeWorkType;
-  estimateMinMinutes: string;
-  estimateMaxMinutes: string;
-  unknownsText: string;
-  successCriteria: string;
-  minimumValidationStep: string;
-  branchOptionsText: string;
-  stopCondition: string;
 };
 
-const workTypeLabels: Record<KnowledgeWorkType, string> = {
-  reading: "文献阅读",
-  writing: "论文写作",
-  coding: "编程实现",
-  data: "数据处理",
-  experiment: "实验验证",
-  meeting: "会议沟通",
-  admin: "行政整理",
-  other: "其他",
-};
-
-const uncertaintyLabels: Record<TaskUncertaintyLevel, string> = {
-  low: "低：路径清晰",
-  medium: "中：存在未知项",
-  high: "高：结果与路径都不确定",
-};
+function createSubtask(name: string): SubTask {
+  return { id: createId("subtask"), name: name.trim(), done: false };
+}
 
 type DailyCheckinDraft = {
   label: string;
@@ -367,8 +344,9 @@ export function TaskDashboard({
   const [todayDate, setTodayDate] = useState(getTodayISODate);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [taskDraft, setTaskDraft] = useState<TaskDraft | null>(null);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [focusNewSubtask, setFocusNewSubtask] = useState(false);
   const [pendingDeleteTaskId, setPendingDeleteTaskId] = useState<string | null>(null);
+  const newSubtaskInput = useRef<HTMLInputElement>(null);
   const expandedTasks = useMemo(() => new Set(uiPreferences.expandedTasks), [uiPreferences.expandedTasks]);
   const [taskViewMode, setTaskViewMode] = useState<"order" | "priority">("order");
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
@@ -406,8 +384,7 @@ export function TaskDashboard({
   const [editingFootprintId, setEditingFootprintId] = useState<string | null>(null);
   const [editingFootprintName, setEditingFootprintName] = useState("");
   const [editingFootprintDate, setEditingFootprintDate] = useState(getTodayISODate);
-  const activeTaskListPanel = uiPreferences.longTaskSectionOpen ? "long" : uiPreferences.annualSectionOpen ? "annual" : uiPreferences.shoppingSectionOpen ? "shopping" : null;
-  const activeUtilityPanel = uiPreferences.projectSectionOpen ? "project" : uiPreferences.routineCheckinSectionOpen ? "routine" : uiPreferences.achievementSectionOpen ? "achievement" : uiPreferences.footprintSectionOpen ? "footprint" : null;
+  const activePanel = readDashboardPanel(uiPreferences);
   const expandedCompletedTasks = useMemo(
     () => new Set(uiPreferences.expandedCompletedTasks),
     [uiPreferences.expandedCompletedTasks],
@@ -436,6 +413,7 @@ export function TaskDashboard({
     [tasks],
   );
   const editingTask = tasks.find((task) => task.id === editingTaskId) ?? null;
+  const invalidSubtask = taskDraft?.subtasks.some((subtask) => !subtask.name.trim());
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -654,20 +632,16 @@ export function TaskDashboard({
     onUiPreferencesChange({ ...uiPreferences, ...patch });
   }
 
-  function setTaskListPanel(panel: "long" | "annual" | "shopping" | null) {
-    patchUiPreferences({ longTaskSectionOpen: panel === "long", annualSectionOpen: panel === "annual", shoppingSectionOpen: panel === "shopping" });
+  function setActivePanel(panel: DashboardPanel | null) {
+    patchUiPreferences(dashboardPanelPreferences(panel));
   }
 
   const openRequestedCreate = useEffectEvent(() => {
-    setTaskListPanel("long");
+    setActivePanel("long");
     setShowAddTaskDialog(true);
     onCreateRequestHandled?.();
   });
   useEffect(() => { if (createRequested) openRequestedCreate(); }, [createRequested]);
-
-  function setUtilityPanel(panel: "project" | "routine" | "achievement" | "footprint" | null) {
-    patchUiPreferences({ projectSectionOpen: panel === "project", routineCheckinSectionOpen: panel === "routine", achievementSectionOpen: panel === "achievement", footprintSectionOpen: panel === "footprint" });
-  }
 
   function handleAddTask() {
     if (!taskName.trim()) return;
@@ -685,8 +659,9 @@ export function TaskDashboard({
     toast.success("已加入年度清单");
   }
 
-  function handleOpenEdit(task: LongTask) {
+  function handleOpenEdit(task: LongTask, addSubtask = false) {
     setEditingTaskId(task.id);
+    setFocusNewSubtask(addSubtask);
     setTaskDraft({
       id: task.id,
       name: task.name,
@@ -698,17 +673,11 @@ export function TaskDashboard({
       priority: task.priority ?? "不紧急不重要",
       subtasks: task.subtasks ?? [],
       newSubtaskName: "",
-      uncertaintyEnabled: Boolean(task.uncertainty),
-      uncertaintyLevel: task.uncertainty?.level ?? "medium",
-      workType: task.uncertainty?.workType ?? "other",
-      estimateMinMinutes: task.uncertainty?.estimateMinMinutes?.toString() ?? "",
-      estimateMaxMinutes: task.uncertainty?.estimateMaxMinutes?.toString() ?? "",
-      unknownsText: task.uncertainty?.unknowns.join("\n") ?? "",
-      successCriteria: task.uncertainty?.successCriteria ?? "",
-      minimumValidationStep: task.uncertainty?.minimumValidationStep ?? "",
-      branchOptionsText: task.uncertainty?.branchOptions.join("\n") ?? "",
-      stopCondition: task.uncertainty?.stopCondition ?? "",
     });
+  }
+
+  function updateTaskDraft(patch: Partial<TaskDraft>) {
+    setTaskDraft((previous) => previous ? { ...previous, ...patch } : previous);
   }
 
   const openRequestedTask = useEffectEvent(() => {
@@ -719,17 +688,7 @@ export function TaskDashboard({
   useEffect(() => { if (openTaskRequest) openRequestedTask(); }, [openTaskRequest]);
 
   function handleSaveTask() {
-    if (!taskDraft || !taskDraft.name.trim()) return;
-    const parseDraftMinutes = (input: string) => {
-      if (!input.trim()) return null;
-      const parsed = Number(input);
-      return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : null;
-    };
-    const estimateMinMinutes = parseDraftMinutes(taskDraft.estimateMinMinutes);
-    const estimateMaxDraft = parseDraftMinutes(taskDraft.estimateMaxMinutes);
-    const estimateMaxMinutes = estimateMinMinutes !== null && estimateMaxDraft !== null
-      ? Math.max(estimateMinMinutes, estimateMaxDraft)
-      : estimateMaxDraft;
+    if (!taskDraft || !taskDraft.name.trim() || invalidSubtask) return;
     const wasDone = editingTask?.done ?? false;
     const completedAt = taskDraft.done
       ? wasDone
@@ -748,20 +707,10 @@ export function TaskDashboard({
       done: taskDraft.done,
       completedAt,
       priority: taskDraft.priority,
-      subtasks: taskDraft.subtasks,
-      uncertainty: taskDraft.uncertaintyEnabled
-        ? {
-            level: taskDraft.uncertaintyLevel,
-            workType: taskDraft.workType,
-            estimateMinMinutes,
-            estimateMaxMinutes,
-            unknowns: taskDraft.unknownsText.split("\n").map((item) => item.trim()).filter(Boolean),
-            successCriteria: taskDraft.successCriteria.trim(),
-            minimumValidationStep: taskDraft.minimumValidationStep.trim(),
-            branchOptions: taskDraft.branchOptionsText.split("\n").map((item) => item.trim()).filter(Boolean),
-            stopCondition: taskDraft.stopCondition.trim(),
-          }
-        : null,
+      subtasks: [
+        ...taskDraft.subtasks.map((subtask) => ({ ...subtask, name: subtask.name.trim() })),
+        ...(taskDraft.newSubtaskName.trim() ? [createSubtask(taskDraft.newSubtaskName)] : []),
+      ],
     });
     setEditingTaskId(null);
     setTaskDraft(null);
@@ -770,33 +719,27 @@ export function TaskDashboard({
 
   function handleAddSubtask() {
     if (!taskDraft || !taskDraft.newSubtaskName.trim()) return;
-    setTaskDraft(prev => prev ? {
-      ...prev,
-      subtasks: [...prev.subtasks, {
-        id: `subtask-${Date.now()}`,
-        name: prev.newSubtaskName.trim(),
-        done: false,
-      }],
+    const subtask = createSubtask(taskDraft.newSubtaskName);
+    setTaskDraft((previous) => previous ? {
+      ...previous,
+      subtasks: [...previous.subtasks, subtask],
       newSubtaskName: "",
-    } : prev);
+    } : previous);
+    newSubtaskInput.current?.focus();
   }
 
-  function handleToggleSubtask(subtaskId: string) {
-    if (!taskDraft) return;
-    setTaskDraft(prev => prev ? {
-      ...prev,
-      subtasks: prev.subtasks.map(subtask => 
-        subtask.id === subtaskId ? { ...subtask, done: !subtask.done } : subtask
-      ),
-    } : prev);
+  function updateDraftSubtask(subtaskId: string, patch: Partial<Pick<SubTask, "name" | "done">>) {
+    setTaskDraft((previous) => previous ? {
+      ...previous,
+      subtasks: previous.subtasks.map((subtask) => subtask.id === subtaskId ? { ...subtask, ...patch } : subtask),
+    } : previous);
   }
 
   function handleDeleteSubtask(subtaskId: string) {
-    if (!taskDraft) return;
-    setTaskDraft(prev => prev ? {
-      ...prev,
-      subtasks: prev.subtasks.filter(subtask => subtask.id !== subtaskId),
-    } : prev);
+    setTaskDraft((previous) => previous ? {
+      ...previous,
+      subtasks: previous.subtasks.filter((subtask) => subtask.id !== subtaskId),
+    } : previous);
   }
 
   function getPriorityIcon(priority: Priority) {
@@ -814,14 +757,19 @@ export function TaskDashboard({
     }
   }
 
-  function handleConfirmDeleteTask() {
-    if (!pendingDeleteTaskId) return;
-    onDeleteTask(pendingDeleteTaskId);
-    setConfirmDeleteOpen(false);
+  function deleteTask(taskId: string) {
+    onDeleteTask(taskId);
     setPendingDeleteTaskId(null);
-    setEditingTaskId(null);
-    setTaskDraft(null);
+    if (editingTaskId === taskId) {
+      setEditingTaskId(null);
+      setTaskDraft(null);
+    }
     toast.success("任务已删除");
+  }
+
+  function requestDeleteTask(taskId: string) {
+    if (confirmDangerousActions) setPendingDeleteTaskId(taskId);
+    else deleteTask(taskId);
   }
 
   function handleMoveBackToIncomplete(taskId: string) {
@@ -1124,6 +1072,69 @@ export function TaskDashboard({
     onUpdateTask(taskId, { subtasks: nextSubtasks });
   }
 
+  function renderLongTaskCard(task: LongTask, sortable: boolean) {
+    const expanded = expandedTasks.has(task.id);
+    const completedCount = task.subtasks.filter((subtask) => subtask.done).length;
+    const subtaskListId = `task-subtasks-${task.id}`;
+
+    return (
+      <li key={task.id} className="task-row-card"
+        onDragOver={sortable ? (event) => event.preventDefault() : undefined}
+        onDrop={sortable ? () => handleDropTask(task.id) : undefined}>
+        <div className="flex min-w-0 items-start gap-2">
+          {sortable && <button type="button" draggable onDragStart={(event) => handleTaskDragStart(task.id, event)}
+            onDragEnd={() => setDraggingTaskId(null)}
+            className="cursor-grab rounded-md p-0.5 text-stone-500 hover:bg-stone-100 active:cursor-grabbing"
+            aria-label={`拖动排序 ${task.name}`}>
+            <GripVertical className="size-4" aria-hidden />
+          </button>}
+          <Checkbox checked={task.done} onCheckedChange={() => {
+            onToggleTask(task.id);
+            toast.success("任务已标记为完成");
+          }} aria-label={`任务 ${task.name} 的完成状态`} className="mt-2" />
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <button type="button" onClick={() => handleOpenEdit(task)} title={task.name}
+                className="min-w-0 flex-1 truncate py-1 text-left text-sm font-semibold leading-5 text-stone-900 hover:text-emerald-800">
+                {task.name}
+              </button>
+              {task.dueDate && <time dateTime={task.dueDate} className="shrink-0 text-xs tabular-nums text-stone-500">{task.dueDate}</time>}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 text-xs">
+              {sortable && <Badge className={`rounded-md border ${getPriorityVisualStyle(task.priority).badgeClassName}`}>{task.priority}</Badge>}
+              {task.subtasks.length > 0 ? (
+                <button type="button" aria-expanded={expanded} aria-controls={subtaskListId}
+                  className="inline-flex min-h-7 items-center gap-1 rounded px-1 text-stone-600 hover:bg-stone-100"
+                  onClick={() => patchUiPreferences({ expandedTasks: toggleStoredId(uiPreferences.expandedTasks, task.id) })}>
+                  子任务 {completedCount}/{task.subtasks.length}
+                  <ChevronDown aria-hidden className={`size-3 ${expanded ? "rotate-180" : ""}`} />
+                </button>
+              ) : (
+                <button type="button" className="min-h-7 rounded px-1 text-stone-600 hover:bg-stone-100" onClick={() => handleOpenEdit(task, true)}>添加子任务</button>
+              )}
+            </div>
+          </div>
+          <Button type="button" size="icon" variant="ghost" className="text-muted-foreground hover:text-destructive"
+            onClick={() => requestDeleteTask(task.id)} aria-label={`删除任务 ${task.name}`}>
+            <Trash2 className="size-4" aria-hidden />
+          </Button>
+        </div>
+        {task.subtasks.length > 0 && <div id={subtaskListId} hidden={!expanded} className="long-task-preview">
+          <ul>
+            {task.subtasks.map((subtask) => (
+              <li key={subtask.id}>
+                <Checkbox checked={subtask.done} onCheckedChange={() => handleToggleTaskSubtask(task.id, subtask.id)}
+                  aria-label={`完成子任务 ${subtask.name}`} />
+                <span className={cn("min-w-0 wrap-anywhere", subtask.done && "text-muted-foreground line-through")}>{subtask.name}</span>
+              </li>
+            ))}
+          </ul>
+          <Button type="button" size="sm" variant="ghost" className="mt-1 text-primary" onClick={() => handleOpenEdit(task, true)}>编辑子任务</Button>
+        </div>}
+      </li>
+    );
+  }
+
   function openEditAnnualTask(task: AnnualTask) {
     setEditingAnnualTaskId(task.id);
     setEditingAnnualTaskName(task.name);
@@ -1280,6 +1291,7 @@ export function TaskDashboard({
                             <button
                               type="button"
                               className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                              aria-expanded={expandedCompletedTasks.has(task.id)}
                               onClick={() => patchUiPreferences({
                                 expandedCompletedTasks: toggleStoredId(
                                   uiPreferences.expandedCompletedTasks,
@@ -1293,7 +1305,7 @@ export function TaskDashboard({
                                 }`}
                               />
                               <div className="min-w-0 flex-1">
-                                <p className="break-words font-medium text-stone-900 line-through">{task.name}</p>
+                                <p className="truncate font-medium text-stone-900 line-through" title={task.name}>{task.name}</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
                                   <Badge className={`rounded-md border ${getPriorityVisualStyle(task.priority).badgeClassName}`}>
                                     {task.priority}
@@ -1346,7 +1358,7 @@ export function TaskDashboard({
                                     <ul className="space-y-1">
                                       {task.subtasks.map((subtask) => (
                                         <li key={subtask.id} className="flex items-center gap-2">
-                                          <Checkbox checked={subtask.done} className="h-3.5 w-3.5" />
+                                          <Checkbox checked={subtask.done} disabled aria-label={`子任务 ${subtask.name} 的完成状态`} className="size-3.5" />
                                           <span className={subtask.done ? "line-through text-stone-500" : "text-stone-700"}>
                                             {subtask.name}
                                           </span>
@@ -1389,10 +1401,7 @@ export function TaskDashboard({
         onAddTask={(name, dueDate, taskType) => onAddTask(name, dueDate, taskType)}
         onToggleTask={onToggleTask}
         onUpdateTask={onUpdateTask}
-        onRequestDeleteTask={(taskId) => {
-          setPendingDeleteTaskId(taskId);
-          setConfirmDeleteOpen(true);
-        }}
+        onRequestDeleteTask={setPendingDeleteTaskId}
         onReorderTask={onReorderTask}
         sortMode={uiPreferences.dailyTaskSortMode}
         onSortModeChange={(dailyTaskSortMode) => patchUiPreferences({ dailyTaskSortMode })}
@@ -1419,27 +1428,31 @@ export function TaskDashboard({
           { id: "taskLists", content: (
       <div className="task-dashboard-section dashboard-section-card utility-panel-grid" data-testid="task-list-panel-group">
         <div className="dashboard-panel-toolbar">
-          <div className="dashboard-panel-switch grid-cols-3" role="group" aria-label="任务与清单">
-          {([['long', '长期任务'], ['annual', '年度任务'], ['shopping', '购物清单']] as const).map(([panel, label]) => (
-            <button id={`task-panel-trigger-${panel}`} key={panel} type="button" aria-expanded={activeTaskListPanel === panel} aria-controls={`task-panel-${panel}`} onClick={() => setTaskListPanel(activeTaskListPanel === panel ? null : panel)}>
-              {label}<ChevronDown className={`size-3 shrink-0 transition-transform ${activeTaskListPanel === panel ? "" : "-rotate-90"}`} aria-hidden />
-            </button>
-          ))}
+          <div className="dashboard-panel-switch" role="group" aria-label="任务与项目">
+            {dashboardPanels.map(({ id, label }) => (
+              <button key={id} id={`task-panel-trigger-${id}`} type="button" aria-expanded={activePanel === id}
+                aria-controls={`task-panel-${id}`} onClick={() => setActivePanel(activePanel === id ? null : id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {activePanel && <div className="dashboard-panel-actions">
+            {activePanel === "long" && <>
+              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddTaskDialog(true)} aria-label="添加长期任务" title="添加长期任务"><Plus className="size-4" aria-hidden /></Button>
+              <Button type="button" size="icon-sm" variant="outline" onClick={() => setCompletedLibraryOpen(true)} aria-label={`查看已完成任务，共 ${completedTaskInsights.total} 项`} title="已完成任务"><CheckCircle className="size-3.5 text-emerald-700" aria-hidden /></Button>
+            </>}
+            {activePanel === "annual" && <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddAnnualDialog(true)} aria-label="添加年度任务" title="添加年度任务"><Plus className="size-4" aria-hidden /></Button>}
+            {activePanel === "shopping" && <Button type="button" size="icon-sm" variant="outline" onClick={() => setShoppingAddDialogOpen(true)} aria-label="添加购物项" title="添加购物项"><Plus className="size-4" aria-hidden /></Button>}
+            {activePanel === "project" && <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddProjectDialog(true)} aria-label="添加项目" title="添加项目"><Plus className="size-4" aria-hidden /></Button>}
+            {activePanel === "routine" && <>
+              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowRoutineCheckinForm((open) => !open)} aria-expanded={showRoutineCheckinForm} aria-controls="routine-checkin-inputs" aria-label={showRoutineCheckinForm ? "收起日常打卡输入" : "添加日常打卡"} title={showRoutineCheckinForm ? "收起添加表单" : "添加日常打卡"}><Plus className={`size-4 ${showRoutineCheckinForm ? "rotate-45" : ""}`} aria-hidden /></Button>
+              <Button type="button" size="icon-sm" variant="outline" onClick={() => setRoutineArchiveOpen(true)} aria-label="查看日常打卡归档库" title={`归档库，共 ${dailyCheckinArchive.length} 天`}><Archive className="size-3.5 text-emerald-700" aria-hidden /></Button>
+            </>}
+            {activePanel === "achievement" && <Button type="button" size="icon-sm" variant="outline" onClick={openCreateAchievement} aria-label="添加成就" title="添加成就"><Plus className="size-4" aria-hidden /></Button>}
+            {activePanel === "footprint" && <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddFootprintDialog(true)} aria-label="添加足迹" title="添加足迹"><Plus className="size-4" aria-hidden /></Button>}
+          </div>}
         </div>
-          {activeTaskListPanel ? <div className="dashboard-panel-actions">
-            {activeTaskListPanel === "long" ? <>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddTaskDialog(true)} aria-label="添加长期任务" title="添加长期任务"><Plus className="h-4 w-4" aria-hidden /></Button>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setCompletedLibraryOpen(true)} aria-label={`查看已完成任务，共 ${completedTaskInsights.total} 项`} title={`已完成任务 · ${completedTaskInsights.total} 项`}><CheckCircle className="h-3.5 w-3.5 text-emerald-700" aria-hidden /></Button>
-            </> : null}
-            {activeTaskListPanel === "annual" ? <>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddAnnualDialog(true)} aria-label="添加年度任务" title="添加年度任务"><Plus className="h-4 w-4" aria-hidden /></Button>
-            </> : null}
-            {activeTaskListPanel === "shopping" ? <>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShoppingAddDialogOpen(true)} aria-label="添加购物项" title="添加购物项"><Plus className="h-4 w-4" aria-hidden /></Button>
-            </> : null}
-          </div> : null}
-        </div>
-        <section id="task-panel-long" aria-labelledby="task-panel-trigger-long" hidden={activeTaskListPanel !== "long"} className="utility-panel utility-panel-long-task">
+        <section id="task-panel-long" aria-labelledby="task-panel-trigger-long" hidden={activePanel !== "long"} className="utility-panel utility-panel-long-task">
           <div className="utility-panel-content mt-3">
             <div className="mb-3 flex items-center gap-1.5">
               <Button
@@ -1461,144 +1474,23 @@ export function TaskDashboard({
             </div>
 
             {taskViewMode === "order" ? (
-          <ul className="space-y-2">
-            {orderedIncompleteTasks.map((task) => (
-              <li
-                key={task.id}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={() => handleDropTask(task.id)}
-                className="task-row-card"
-              >
-                <div className="flex items-start gap-2.5">
-                  <button
-                    type="button"
-                    draggable
-                    onDragStart={(event) => handleTaskDragStart(task.id, event)}
-                    onDragEnd={() => setDraggingTaskId(null)}
-                    className="mt-0.5 rounded-md p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-600"
-                    aria-label={`拖动排序 ${task.name}`}
-                  >
-                    <GripVertical className="h-4 w-4" />
-                  </button>
-                  <Checkbox
-                    checked={task.done}
-                    onCheckedChange={() => {
-                      onToggleTask(task.id);
-                      toast.success("任务已标记为完成");
-                    }}
-                    aria-label={`任务 ${task.name} 的完成状态`}
-                    className="mt-1.5"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-start gap-2">
-                      {getPriorityIcon(task.priority)}
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEdit(task)}
-                        className="min-w-0 flex-1 break-words text-left text-sm font-semibold leading-5 text-stone-900 hover:text-emerald-800"
-                      >
-                        {task.name}
-                      </button>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
-                      <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-1.5 py-1 tabular-nums">
-                        <Clock className="h-3 w-3" aria-hidden />
-                        {task.dueDate}
-                      </span>
-                      <Badge className={`rounded-md border ${getPriorityVisualStyle(task.priority).badgeClassName}`}>
-                        {task.priority}
-                      </Badge>
-                      {task.uncertainty ? (
-                        <span className={cn(
-                          "rounded-md border px-1.5 py-1 text-xs font-medium",
-                          task.uncertainty.level === "high"
-                            ? "border-amber-200 bg-amber-50 text-amber-800"
-                            : "border-teal-200 bg-teal-50 text-teal-800",
-                        )}>
-                          {workTypeLabels[task.uncertainty.workType]} · 不确定性{task.uncertainty.level === "high" ? "高" : task.uncertainty.level === "medium" ? "中" : "低"}
-                        </span>
-                      ) : null}
-                      {task.subtasks.length > 0 ? (
-                        <button
-                          type="button"
-                          className="rounded-md px-1.5 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100"
-                          onClick={() => patchUiPreferences({
-                            expandedTasks: toggleStoredId(uiPreferences.expandedTasks, task.id),
-                          })}
-                        >
-                          {expandedTasks.has(task.id) ? "收起子任务" : `子任务 ${task.subtasks.length}`}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="h-7 w-7 rounded-md hover:bg-red-50 hover:text-red-500"
-                    onClick={() => {
-                      setPendingDeleteTaskId(task.id);
-                      setConfirmDeleteOpen(true);
-                    }}
-                    aria-label={`删除任务 ${task.name}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-                {task.subtasks.length > 0 && expandedTasks.has(task.id) ? (
-                  <ul className="mt-2.5 space-y-1.5 rounded-lg border border-stone-200/70 bg-stone-50/70 p-2.5">
-                    {task.subtasks.map((subtask) => (
-                      <li key={subtask.id} className="flex items-center gap-2 text-xs">
-                        <Checkbox
-                          checked={subtask.done}
-                          onCheckedChange={() => handleToggleTaskSubtask(task.id, subtask.id)}
-                          className="h-3.5 w-3.5"
-                        />
-                        <span className={subtask.done ? "line-through text-stone-500" : "text-stone-700"}>
-                          {subtask.name}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+              <ul className="space-y-2">
+                {orderedIncompleteTasks.map((task) => renderLongTaskCard(task, true))}
+              </ul>
             ) : (
-          <div className="space-y-3">
-            {groupedIncompleteTasks.map((group) => (
-              <div key={group.priority} className="border-t border-stone-200/80 py-2">
-                <p className="mb-2 flex items-center gap-2 text-sm font-medium text-stone-700">
-                  {getPriorityIcon(group.priority)}
-                  {group.priority}
-                </p>
-                {group.items.length === 0 ? (
-                  <p className="text-xs text-stone-500">暂无任务</p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {group.items.map((task) => (
-                      <li key={task.id} className="task-group-row">
-                        <Checkbox
-                          checked={task.done}
-                          onCheckedChange={() => onToggleTask(task.id)}
-                          aria-label={`任务 ${task.name} 的完成状态`}
-                        />
-                        <button type="button" className="min-w-0 flex-1 truncate text-left text-sm font-medium text-stone-800" title={task.name} onClick={() => handleOpenEdit(task)}>
-                          {task.name}
-                        </button>
-                        {task.uncertainty ? (
-                          <span className="shrink-0 rounded-full bg-teal-50 px-2 py-0.5 text-xs text-teal-800">
-                            {workTypeLabels[task.uncertainty.workType]}
-                          </span>
-                        ) : null}
-                        <span className="shrink-0 text-xs tabular-nums text-stone-500">{task.dueDate}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+              <div className="space-y-3">
+                {groupedIncompleteTasks.map((group) => (
+                  <section key={group.priority} className="border-t border-stone-200/80 py-2">
+                    <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-stone-700">
+                      {getPriorityIcon(group.priority)}
+                      {group.priority}
+                    </h3>
+                    {group.items.length > 0 ? (
+                      <ul className="space-y-2">{group.items.map((task) => renderLongTaskCard(task, false))}</ul>
+                    ) : <p className="text-xs text-stone-500">暂无任务</p>}
+                  </section>
+                ))}
               </div>
-            ))}
-          </div>
             )}
             {orderedIncompleteTasks.length === 0 && (
               <p className="mt-4 border border-stone-200 rounded-lg p-4 text-sm text-stone-500 text-center">当前没有未完成长期任务</p>
@@ -1606,7 +1498,7 @@ export function TaskDashboard({
           </div>
         </section>
 
-        <section id="task-panel-annual" aria-labelledby="task-panel-trigger-annual" hidden={activeTaskListPanel !== "annual"} className="utility-panel utility-panel-annual">
+        <section id="task-panel-annual" aria-labelledby="task-panel-trigger-annual" hidden={activePanel !== "annual"} className="utility-panel utility-panel-annual">
           <div className="utility-panel-content mt-2 space-y-2">
               {annualTasks.length > 0 ? (
                 <ul className="max-h-56 space-y-1.5 overflow-y-auto pr-1 text-sm">
@@ -1675,12 +1567,12 @@ export function TaskDashboard({
         </section>
 
 
-        <section id="task-panel-shopping" aria-labelledby="task-panel-trigger-shopping" hidden={activeTaskListPanel !== "shopping"} className="utility-panel">
+        <section id="task-panel-shopping" aria-labelledby="task-panel-trigger-shopping" hidden={activePanel !== "shopping"} className="utility-panel">
           <ShoppingList
             variant="panel"
             items={shoppingItems}
-            open={activeTaskListPanel === "shopping"}
-            onOpenChange={(open) => setTaskListPanel(open ? "shopping" : null)}
+            open={activePanel === "shopping"}
+            onOpenChange={(open) => setActivePanel(open ? "shopping" : null)}
             addDialogOpen={shoppingAddDialogOpen}
             onAddDialogOpenChange={setShoppingAddDialogOpen}
             onAddItem={onAddShoppingItem}
@@ -1689,37 +1581,7 @@ export function TaskDashboard({
             onReorderItem={onReorderShoppingItem}
           />
         </section>
-      </div>
-
-
-          ) },
-          { id: "utilities", content: (
-      <div className="task-dashboard-section dashboard-section-card utility-panel-grid" data-testid="utility-panel-group">
-        <div className="dashboard-panel-toolbar">
-          <div className="dashboard-panel-switch grid-cols-4" role="group" aria-label="项目与生活记录">
-          {([['project', '项目'], ['routine', '日常打卡'], ['achievement', '成就'], ['footprint', '足迹']] as const).map(([panel, label]) => (
-            <button id={`utility-panel-trigger-${panel}`} key={panel} type="button" aria-expanded={activeUtilityPanel === panel} aria-controls={`utility-panel-${panel}`} onClick={() => setUtilityPanel(activeUtilityPanel === panel ? null : panel)}>
-              {label}<ChevronDown className={`size-3 shrink-0 transition-transform ${activeUtilityPanel === panel ? "" : "-rotate-90"}`} aria-hidden />
-            </button>
-          ))}
-        </div>
-          {activeUtilityPanel ? <div className="dashboard-panel-actions">
-            {activeUtilityPanel === "project" ? <>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddProjectDialog(true)} aria-label="添加项目" title="添加项目"><Plus className="h-4 w-4" aria-hidden /></Button>
-            </> : null}
-            {activeUtilityPanel === "routine" ? <>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowRoutineCheckinForm((open) => !open)} aria-expanded={showRoutineCheckinForm} aria-controls="routine-checkin-inputs" aria-label={showRoutineCheckinForm ? "收起日常打卡输入" : "添加日常打卡"} title={showRoutineCheckinForm ? "收起添加表单" : "添加日常打卡"}><Plus className={`h-4 w-4 transition-transform ${showRoutineCheckinForm ? "rotate-45" : ""}`} aria-hidden /></Button>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setRoutineArchiveOpen(true)} aria-label="查看日常打卡归档库" title={`归档库 · ${dailyCheckinArchive.length} 天`}><Archive className="h-3.5 w-3.5 text-emerald-700" aria-hidden /></Button>
-            </> : null}
-            {activeUtilityPanel === "achievement" ? <>
-              <Button type="button" size="icon-sm" variant="outline" onClick={openCreateAchievement} aria-label="添加成就" title="添加成就"><Plus className="h-4 w-4" aria-hidden /></Button>
-            </> : null}
-            {activeUtilityPanel === "footprint" ? <>
-              <Button type="button" size="icon-sm" variant="outline" onClick={() => setShowAddFootprintDialog(true)} aria-label="添加足迹" title="添加足迹"><Plus className="h-4 w-4" aria-hidden /></Button>
-            </> : null}
-          </div> : null}
-        </div>
-      <section id="utility-panel-project" aria-labelledby="utility-panel-trigger-project" hidden={activeUtilityPanel !== "project"} className="utility-panel utility-panel-project">
+      <section id="task-panel-project" aria-labelledby="task-panel-trigger-project" hidden={activePanel !== "project"} className="utility-panel utility-panel-project">
           <div className="utility-panel-content mt-2 space-y-2">
             <div className="space-y-2">
               {visibleProjectCheckins.map((project) => {
@@ -1941,7 +1803,7 @@ export function TaskDashboard({
           </div>
       </section>
 
-      <section id="utility-panel-routine" aria-labelledby="utility-panel-trigger-routine" hidden={activeUtilityPanel !== "routine"} className="utility-panel utility-panel-routine" data-project-checkin-id={ROUTINE_CHECKIN_PROJECT_ID}>
+      <section id="task-panel-routine" aria-labelledby="task-panel-trigger-routine" hidden={activePanel !== "routine"} className="utility-panel utility-panel-routine" data-project-checkin-id={ROUTINE_CHECKIN_PROJECT_ID}>
           <div className="utility-panel-content mt-2 space-y-2">
             <div className="routine-checkin-list">
               <div className="flex items-center justify-between gap-2">
@@ -2033,7 +1895,7 @@ export function TaskDashboard({
           </div>
       </section>
 
-      <section id="utility-panel-achievement" aria-labelledby="utility-panel-trigger-achievement" hidden={activeUtilityPanel !== "achievement"} className="utility-panel utility-panel-achievement">
+      <section id="task-panel-achievement" aria-labelledby="task-panel-trigger-achievement" hidden={activePanel !== "achievement"} className="utility-panel utility-panel-achievement">
           <div className="utility-panel-content mt-2 space-y-2">
             {groupedAchievements.length === 0 ? (
               <p className="py-3 text-xs text-stone-500">
@@ -2095,7 +1957,7 @@ export function TaskDashboard({
           </div>
       </section>
 
-      <section id="utility-panel-footprint" aria-labelledby="utility-panel-trigger-footprint" hidden={activeUtilityPanel !== "footprint"} className="utility-panel utility-panel-footprint">
+      <section id="task-panel-footprint" aria-labelledby="task-panel-trigger-footprint" hidden={activePanel !== "footprint"} className="utility-panel utility-panel-footprint">
           <div className="utility-panel-content mt-2 space-y-2">
             {footprints.length === 0 ? (
               <p className="py-3 text-xs text-stone-500">
@@ -2514,284 +2376,141 @@ export function TaskDashboard({
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={Boolean(editingTask)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingTaskId(null);
-            setTaskDraft(null);
-          }
-        }}
-      >
+      <Dialog open={Boolean(editingTask)} onOpenChange={(open) => {
+        if (!open) {
+          setEditingTaskId(null);
+          setTaskDraft(null);
+        }
+      }}>
         {editingTask && taskDraft && (
-          <DialogContent className="flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-sm border-stone-200 p-0 sm:max-w-xl">
-            <DialogHeader className="shrink-0 border-b border-stone-200 bg-white px-5 py-4 pr-12">
-              <DialogTitle className="text-sm">{editingTask.taskType === "daily" ? "编辑日常任务详情" : "编辑长期任务详情"}</DialogTitle>
+          <DialogContent className="long-task-editor flex max-h-[calc(100dvh-1.5rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+            initialFocus={focusNewSubtask ? newSubtaskInput : undefined}>
+            <DialogHeader className="long-task-editor-header">
+              <DialogTitle className="text-base font-semibold">{editingTask.taskType === "daily" ? "编辑日常任务详情" : "编辑长期任务详情"}</DialogTitle>
+              <DialogDescription className="sr-only">编辑任务资料和子任务</DialogDescription>
             </DialogHeader>
-            <div className="min-h-0 space-y-3 overflow-y-auto px-5 py-4">
-              <div className="flex justify-end">
-                <ContextBadge
-                  source={{
-                    kind: "task",
-                    id: taskDraft.id,
-                    title: taskDraft.name,
-                    priority: taskDraft.priority,
-                    dueDate: taskDraft.dueDate,
-                    done: taskDraft.done,
-                  }}
-                />
-              </div>
-              <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="task-edit-name">任务名称</Label>
-                <Input
-                  id="task-edit-name"
-                  value={taskDraft.name}
-                  onChange={(event) =>
-                    setTaskDraft((prev) => (prev ? { ...prev, name: event.target.value } : prev))
-                  }
-                  className="rounded-sm border-stone-200"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="task-edit-date">截止日期</Label>
-                <Input
-                  id="task-edit-date"
-                  type="date"
-                  value={taskDraft.dueDate}
-                  onChange={(event) =>
-                    setTaskDraft((prev) => (prev ? { ...prev, dueDate: event.target.value } : prev))
-                  }
-                  className="rounded-sm border-stone-200"
-                />
-              </div>
-              </div>
-              <div className="space-y-1">
-                <Label>任务优先级</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { value: "紧急且重要" as Priority, label: "紧急且重要" },
-                    { value: "紧急不重要" as Priority, label: "紧急不重要" },
-                    { value: "不紧急重要" as Priority, label: "不紧急重要" },
-                    { value: "不紧急不重要" as Priority, label: "不紧急不重要" },
-                  ].map((option) => (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant={taskDraft.priority === option.value ? "default" : "outline"}
-                      className={`rounded-sm ${taskDraft.priority === option.value ? "bg-black text-white" : "border-stone-300"}`}
-                      onClick={() =>
-                        setTaskDraft((prev) => (prev ? { ...prev, priority: option.value } : prev))
-                      }
-                    >
-                      <div className="flex items-center gap-2">
-                        {getPriorityIcon(option.value)}
-                        <span>{option.label}</span>
-                      </div>
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div className="rounded-xl border border-teal-900/15 bg-teal-50/45 p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <Label>不确定性任务模型</Label>
-                    <p className="sr-only">用于研究、分析和写作等无法精确估时的任务</p>
+            <form className="flex min-h-0 flex-col" onSubmit={(event) => { event.preventDefault(); handleSaveTask(); }}>
+              <div className="long-task-editor-body">
+                <div className="long-task-editor-fields">
+                  <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="task-edit-name">任务名称</Label>
+                    <Input id="task-edit-name" value={taskDraft.name} onChange={(event) => updateTaskDraft({ name: event.target.value })} />
                   </div>
-                  <Switch
-                    checked={taskDraft.uncertaintyEnabled}
-                    onCheckedChange={(checked) =>
-                      setTaskDraft((prev) => prev ? { ...prev, uncertaintyEnabled: checked } : prev)
-                    }
-                  />
-                </div>
-                {taskDraft.uncertaintyEnabled ? (
-                  <div className="mt-3 space-y-3 border-t border-teal-900/10 pt-3">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <Label htmlFor="task-uncertainty-level">不确定性等级</Label>
-                        <select
-                          id="task-uncertainty-level"
-                          className="h-9 w-full rounded-md border border-stone-200 bg-white px-3 text-sm"
-                          value={taskDraft.uncertaintyLevel}
-                          onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, uncertaintyLevel: event.target.value as TaskUncertaintyLevel } : prev)}
-                        >
-                          {Object.entries(uncertaintyLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                        </select>
-                      </div>
-                      <div className="space-y-1">
-                        <Label htmlFor="task-work-type">工作类型</Label>
-                        <select
-                          id="task-work-type"
-                          className="h-9 w-full rounded-md border border-stone-200 bg-white px-3 text-sm"
-                          value={taskDraft.workType}
-                          onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, workType: event.target.value as KnowledgeWorkType } : prev)}
-                        >
-                          {Object.entries(workTypeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                        </select>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-3">
-                      <div className="w-36 space-y-1"><Label htmlFor="task-estimate-min">最少时间（分钟）</Label><Input id="task-estimate-min" type="number" min="0" value={taskDraft.estimateMinMinutes} onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, estimateMinMinutes: event.target.value } : prev)} /></div>
-                      <div className="w-36 space-y-1"><Label htmlFor="task-estimate-max">最多时间（分钟）</Label><Input id="task-estimate-max" type="number" min="0" value={taskDraft.estimateMaxMinutes} onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, estimateMaxMinutes: event.target.value } : prev)} /></div>
-                    </div>
-                    <div className="space-y-1"><Label htmlFor="task-min-validation">最小验证步骤</Label><Input id="task-min-validation" value={taskDraft.minimumValidationStep} onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, minimumValidationStep: event.target.value } : prev)} placeholder="先用最小样本验证最关键的未知项" /></div>
-                    <div className="space-y-1"><Label htmlFor="task-success-criteria">成功判定标准</Label><Textarea id="task-success-criteria" className="min-h-16 bg-white" value={taskDraft.successCriteria} onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, successCriteria: event.target.value } : prev)} /></div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="space-y-1"><Label htmlFor="task-unknowns">当前未知项（每行一项）</Label><Textarea id="task-unknowns" className="min-h-20 bg-white" value={taskDraft.unknownsText} onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, unknownsText: event.target.value } : prev)} /></div>
-                      <div className="space-y-1"><Label htmlFor="task-branches">可能分支（每行一项）</Label><Textarea id="task-branches" className="min-h-20 bg-white" value={taskDraft.branchOptionsText} onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, branchOptionsText: event.target.value } : prev)} /></div>
-                    </div>
-                    <div className="space-y-1"><Label htmlFor="task-stop-condition">停止或转向条件</Label><Input id="task-stop-condition" value={taskDraft.stopCondition} onChange={(event) => setTaskDraft((prev) => prev ? { ...prev, stopCondition: event.target.value } : prev)} /></div>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="task-edit-date">截止日期</Label>
+                    <Input id="task-edit-date" type="date" value={taskDraft.dueDate} onChange={(event) => updateTaskDraft({ dueDate: event.target.value })} />
                   </div>
-                ) : null}
-              </div>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label>子任务</Label>
-                  <TaskDecompositionDialog
-                    task={{
-                      id: taskDraft.id,
-                      name: taskDraft.name,
-                      dueDate: taskDraft.dueDate,
-                      done: taskDraft.done,
-                      notes: taskDraft.notes,
-                      precautions: taskDraft.precautionsText
-                        .split("\n")
-                        .map((item) => item.trim())
-                        .filter(Boolean),
-                      completionLog: taskDraft.completionLog,
-                      priority: taskDraft.priority,
-                      subtasks: taskDraft.subtasks,
-                      taskType: editingTask.taskType,
-                      isTodayFocus: editingTask.isTodayFocus,
-                      uncertainty: editingTask.uncertainty,
-                    }}
-                    onImport={(names) =>
-                      setTaskDraft((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              subtasks: [
-                                ...prev.subtasks,
-                                ...names.map((name, index) => ({
-                                  id: `ai-subtask-${Date.now()}-${index}`,
-                                  name,
-                                  done: false,
-                                })),
-                              ],
-                            }
-                          : prev,
-                      )
-                    }
-                  />
                 </div>
-                <div className="space-y-2 border border-stone-200 p-3 rounded-sm">
-                  {taskDraft.subtasks.map((subtask) => (
-                    <div key={subtask.id} className="flex items-center gap-2">
-                      <Checkbox
-                        checked={subtask.done}
-                        onCheckedChange={() => handleToggleSubtask(subtask.id)}
-                        className="h-3.5 w-3.5"
-                      />
-                      <span className={subtask.done ? "text-stone-500 line-through text-sm" : "text-black text-sm"}>
-                        {subtask.name}
-                      </span>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-6 w-6 rounded-sm ml-auto"
-                        onClick={() => handleDeleteSubtask(subtask.id)}
-                      >
-                        <Trash2 className="h-3 w-3" />
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p id="task-editor-priority-label" className="text-sm font-medium">任务优先级</p>
+                    <ContextBadge source={{ kind: "task", id: taskDraft.id, title: taskDraft.name, priority: taskDraft.priority, dueDate: taskDraft.dueDate, done: taskDraft.done }} />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="task-editor-priority-label">
+                    {PRIORITY_ORDER.map((priority) => (
+                      <Button key={priority} type="button" size="sm" variant={taskDraft.priority === priority ? "default" : "outline"}
+                        aria-pressed={taskDraft.priority === priority} onClick={() => updateTaskDraft({ priority })}>
+                        {priority}
                       </Button>
+                    ))}
+                  </div>
+                </div>
+
+                <section className="long-task-editor-subtasks" aria-labelledby="task-editor-subtasks-heading">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-baseline gap-2">
+                      <h3 id="task-editor-subtasks-heading" className="text-sm font-semibold">子任务</h3>
+                      {taskDraft.subtasks.length > 0 && <span className="text-xs tabular-nums text-muted-foreground">
+                        {taskDraft.subtasks.filter((subtask) => subtask.done).length}/{taskDraft.subtasks.length} 已完成
+                      </span>}
                     </div>
-                  ))}
-                  <div className="flex items-center gap-2 mt-2">
-                    <Input
-                      value={taskDraft.newSubtaskName}
-                      onChange={(event) =>
-                        setTaskDraft((prev) => (prev ? { ...prev, newSubtaskName: event.target.value } : prev))
-                      }
-                      placeholder="输入子任务名称"
-                      className="rounded-sm border-stone-200 text-sm"
+                    <TaskDecompositionDialog
+                      task={{
+                        id: taskDraft.id,
+                        name: taskDraft.name,
+                        dueDate: taskDraft.dueDate,
+                        done: taskDraft.done,
+                        notes: taskDraft.notes,
+                        precautions: taskDraft.precautionsText.split("\n").map((line) => line.trim()).filter(Boolean),
+                        completionLog: taskDraft.completionLog,
+                        priority: taskDraft.priority,
+                        subtasks: taskDraft.subtasks,
+                        taskType: editingTask.taskType,
+                        isTodayFocus: editingTask.isTodayFocus,
+                      }}
+                      onImport={(names) => {
+                        const imported = names.filter((name) => name.trim()).map(createSubtask);
+                        setTaskDraft((previous) => previous ? { ...previous, subtasks: [...previous.subtasks, ...imported] } : previous);
+                      }}
                     />
-                    <Button
-                      type="button"
-                      onClick={handleAddSubtask}
-                      className="rounded-sm bg-black text-white hover:bg-black/90"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
+                  </div>
+                  <div className="long-task-subtask-add">
+                    <Input ref={newSubtaskInput} aria-label="新子任务名称" placeholder="输入子任务名称" value={taskDraft.newSubtaskName}
+                      onChange={(event) => updateTaskDraft({ newSubtaskName: event.target.value })}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                        event.preventDefault();
+                        handleAddSubtask();
+                      }} />
+                    <Button type="button" onClick={handleAddSubtask} disabled={!taskDraft.newSubtaskName.trim()}>
+                      <Plus aria-hidden className="size-4" />添加子任务
                     </Button>
+                  </div>
+                  {taskDraft.subtasks.length > 0 ? (
+                    <ul className="long-task-subtask-rows" aria-label="子任务">
+                      {taskDraft.subtasks.map((subtask) => (
+                        <li key={subtask.id}>
+                          <Checkbox checked={subtask.done} aria-label={`完成子任务 ${subtask.name}`}
+                            onCheckedChange={(done) => updateDraftSubtask(subtask.id, { done })} />
+                          <Input value={subtask.name} aria-label="子任务名称" aria-invalid={!subtask.name.trim() || undefined}
+                            className={cn("long-task-subtask-name", subtask.done && "text-muted-foreground line-through focus:decoration-transparent")}
+                            onChange={(event) => updateDraftSubtask(subtask.id, { name: event.target.value })} />
+                          <Button type="button" size="icon" variant="ghost" className="text-muted-foreground hover:text-destructive"
+                            aria-label={`删除子任务 ${subtask.name}`} onClick={() => handleDeleteSubtask(subtask.id)}>
+                            <Trash2 className="size-4" aria-hidden />
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="py-2 text-xs text-muted-foreground">暂无子任务</p>}
+                  {invalidSubtask && <p role="alert" className="text-xs text-destructive">请填写子任务名称，或删除该空白项。</p>}
+                </section>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="task-edit-notes">记录情况</Label>
+                    <Textarea id="task-edit-notes" value={taskDraft.notes} onChange={(event) => updateTaskDraft({ notes: event.target.value })} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="task-edit-precautions">注意事项（每行一条）</Label>
+                    <Textarea id="task-edit-precautions" value={taskDraft.precautionsText}
+                      onChange={(event) => updateTaskDraft({ precautionsText: event.target.value })} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="task-edit-completion-log">完成记录</Label>
+                    <Textarea id="task-edit-completion-log" value={taskDraft.completionLog}
+                      onChange={(event) => updateTaskDraft({ completionLog: event.target.value })} />
                   </div>
                 </div>
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="task-edit-notes">记录情况</Label>
-                <Textarea
-                  id="task-edit-notes"
-                  value={taskDraft.notes}
-                  onChange={(event) =>
-                    setTaskDraft((prev) => (prev ? { ...prev, notes: event.target.value } : prev))
-                  }
-                  className="min-h-20 rounded-sm border-stone-200"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="task-edit-precautions">注意事项（每行一条）</Label>
-                <Textarea
-                  id="task-edit-precautions"
-                  value={taskDraft.precautionsText}
-                  onChange={(event) =>
-                    setTaskDraft((prev) => (prev ? { ...prev, precautionsText: event.target.value } : prev))
-                  }
-                  className="min-h-20 rounded-sm border-stone-200"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="task-edit-completion-log">完成记录</Label>
-                <Textarea
-                  id="task-edit-completion-log"
-                  value={taskDraft.completionLog}
-                  onChange={(event) =>
-                    setTaskDraft((prev) => (prev ? { ...prev, completionLog: event.target.value } : prev))
-                  }
-                  className="min-h-20 rounded-sm border-stone-200"
-                />
-              </div>
-              <div className="flex items-center justify-between rounded-sm border border-stone-200 px-3 py-2">
-                <span className="text-sm">标记为完成</span>
-                <Switch
-                  checked={taskDraft.done}
-                  onCheckedChange={(checked) =>
-                    setTaskDraft((prev) => (prev ? { ...prev, done: checked } : prev))
-                  }
-                />
-              </div>
-              <Button
-                type="button"
-                onClick={handleSaveTask}
-                className="w-full rounded-sm bg-black text-white hover:bg-black/90"
-              >
-                保存任务
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full rounded-sm border-stone-300"
-                onClick={() => {
-                  setPendingDeleteTaskId(editingTask.id);
-                  setConfirmDeleteOpen(true);
-                }}
-              >
-                删除该任务
-              </Button>
-            </div>
+              <footer className="long-task-editor-footer">
+                <Button type="button" variant="ghost" className="text-destructive hover:text-destructive"
+                  onClick={() => requestDeleteTask(editingTask.id)}>删除该任务</Button>
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="task-edit-done" className="text-xs">标记为完成</Label>
+                    <Switch id="task-edit-done" checked={taskDraft.done} onCheckedChange={(done) => updateTaskDraft({ done })} />
+                  </div>
+                  <Button type="submit" disabled={!taskDraft.name.trim() || invalidSubtask}>保存任务</Button>
+                </div>
+              </footer>
+            </form>
           </DialogContent>
         )}
       </Dialog>
 
-      <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+      <Dialog open={pendingDeleteTaskId !== null} onOpenChange={(open) => { if (!open) setPendingDeleteTaskId(null); }}>
         <DialogContent className="rounded-sm border-stone-200">
           <DialogHeader>
             <DialogTitle className="text-sm">确认删除任务？</DialogTitle>
@@ -2802,14 +2521,14 @@ export function TaskDashboard({
               type="button"
               variant="outline"
               className="flex-1 rounded-sm border-stone-300"
-              onClick={() => setConfirmDeleteOpen(false)}
+              onClick={() => setPendingDeleteTaskId(null)}
             >
               取消
             </Button>
             <Button
               type="button"
               className="flex-1 rounded-sm bg-black text-white hover:bg-black/90"
-              onClick={handleConfirmDeleteTask}
+              onClick={() => { if (pendingDeleteTaskId) deleteTask(pendingDeleteTaskId); }}
             >
               确认删除
             </Button>

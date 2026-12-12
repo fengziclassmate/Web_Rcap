@@ -131,7 +131,7 @@ describe("TaskDashboard task list sections", () => {
     const today = format(new Date(), "yyyy-MM-dd");
     const archiveDate = format(subDays(new Date(), 1), "yyyy-MM-dd");
     render(<ControlledProjectDashboard today={today} archiveDate={archiveDate} />);
-    const row = screen.getByRole("group", { name: "项目与生活记录" });
+    const row = screen.getByRole("group", { name: "任务与项目" });
     fireEvent.click(within(row).getByRole("button", { name: "日常打卡" }));
     const content = within(screen.getByRole("region", { name: "日常打卡" }));
     expect(content.queryByText("历史归档")).toBeNull();
@@ -148,34 +148,29 @@ describe("TaskDashboard task list sections", () => {
     expect(archive.queryByText(today)).toBeNull();
   });
 
-  it("switches rows independently and allows both rows to collapse", () => {
+  it("switches all modules from one row and shows only the selected panel", () => {
     render(<ControlledProjectDashboard today="2026-09-29" initiallyCollapsed />);
     expect(screen.queryByRole("button", { name: "今日执行" })).toBeNull();
     expect(screen.queryByRole("button", { name: "目标与项目" })).toBeNull();
     expect(screen.queryByRole("button", { name: "生活记录" })).toBeNull();
     expect(screen.getByPlaceholderText("添加日常任务")).toBeTruthy();
     expect(screen.queryByRole("region", { name: /时间与专注|跟进事项|科研与自学/ })).toBeNull();
-    const tasks = within(screen.getByRole("group", { name: "任务与清单" }));
-    const utilities = within(screen.getByRole("group", { name: "项目与生活记录" }));
-    expect(tasks.getAllByRole("button")).toHaveLength(3);
-    expect(utilities.getAllByRole("button")).toHaveLength(4);
-    expect([...tasks.getAllByRole("button"), ...utilities.getAllByRole("button")].every((button) => button.getAttribute("aria-expanded") === "false")).toBe(true);
-    fireEvent.click(utilities.getByRole("button", { name: "项目" }));
-    for (const name of ["长期任务", "年度任务", "购物清单"]) {
-      fireEvent.click(tasks.getByRole("button", { name }));
+    const modules = within(screen.getByRole("group", { name: "任务与项目" }));
+    const buttons = modules.getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual(["长期任务", "年度任务", "购物清单", "项目", "日常打卡", "成就", "足迹"]);
+    expect(modules.queryByRole("button", { expanded: true })).toBeNull();
+    for (const button of buttons) {
+      const name = button.textContent!;
+      fireEvent.click(button);
       expect(screen.getByRole("region", { name })).toBeTruthy();
-      expect(screen.getByRole("region", { name: "项目" })).toBeTruthy();
-      expect(tasks.getAllByRole("button").filter((button) => button.getAttribute("aria-expanded") === "true")).toHaveLength(1);
+      expect(modules.getByRole("button", { expanded: true })).toBe(button);
+      for (const other of buttons.filter((item) => item !== button)) {
+        expect(screen.queryByRole("region", { name: other.textContent! })).toBeNull();
+      }
+      if (name === "购物清单") expect(screen.getByRole("button", { name: "添加购物项" })).toBeTruthy();
     }
-    expect(screen.getByRole("button", { name: "添加购物项" })).toBeTruthy();
-    fireEvent.click(tasks.getByRole("button", { name: "购物清单" }));
-    for (const name of ["日常打卡", "成就", "足迹"]) {
-      fireEvent.click(utilities.getByRole("button", { name }));
-      expect(screen.getByRole("region", { name })).toBeTruthy();
-      expect(screen.queryByRole("region", { name: "项目" })).toBeNull();
-    }
-    fireEvent.click(utilities.getByRole("button", { name: "足迹" }));
-    expect([...tasks.getAllByRole("button"), ...utilities.getAllByRole("button")].every((button) => button.getAttribute("aria-expanded") === "false")).toBe(true);
+    fireEvent.click(modules.getByRole("button", { name: "足迹" }));
+    expect(modules.queryByRole("button", { expanded: true })).toBeNull();
   });
 
   it("places context actions beside the selectors and research above the task row", () => {
@@ -242,7 +237,7 @@ describe("TaskDashboard task list sections", () => {
     expect(onUiPreferencesChange).toHaveBeenCalledWith(expect.objectContaining({ annualSectionOpen: true, longTaskSectionOpen: false, shoppingSectionOpen: false }));
 
     const completedTaskButton = screen.getByRole("button", { name: /查看已完成任务/ });
-    const toolbar = screen.getByRole("group", { name: "任务与清单" }).parentElement!;
+    const toolbar = screen.getByRole("group", { name: "任务与项目" }).parentElement!;
     expect(toolbar.contains(completedTaskButton)).toBe(true);
     expect(toolbar.contains(addButton)).toBe(true);
     expect(completedTaskButton.textContent?.trim()).toBe("");

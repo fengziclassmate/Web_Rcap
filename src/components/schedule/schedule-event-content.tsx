@@ -107,7 +107,7 @@ export function ScheduleEventContent({ event, timeLabel, fullTimeLabel, category
   ) : (
     <button
       type="button"
-      className={`schedule-event-title relative z-20 min-w-0 text-left text-xs font-semibold ${micro ? "truncate" : "break-words"}`}
+      className="schedule-event-title relative z-20 min-w-0 truncate text-left text-xs font-semibold"
       aria-label={`修改 ${event.title} 标题`}
       title={event.title}
       onClick={(mouseEvent) => {
@@ -126,9 +126,7 @@ export function ScheduleEventContent({ event, timeLabel, fullTimeLabel, category
         data-micro={micro || undefined}
         data-compact={durationMinutes < 60 || undefined}
         data-dense={dense || undefined}
-        data-notes={showNotes || undefined}
         data-editing-notes={editor?.field === "notes" || undefined}
-        data-tall={durationMinutes >= 120 || undefined}
         onClickCapture={(mouseEvent) => {
           if (!(mouseEvent.ctrlKey || mouseEvent.metaKey) || (mouseEvent.target as HTMLElement).closest("[data-inline-editor]")) return;
           mouseEvent.preventDefault();

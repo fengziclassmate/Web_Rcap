@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_SCHEDULE_CATEGORY } from "@/lib/categories";
 import { createId } from "@/lib/id";
+import { dashboardPanelPreferences } from "@/lib/dashboard-sections";
 import {
   archiveProjectCheckinCycle,
   isProjectCheckinDateInCurrentCycle,
@@ -231,10 +232,10 @@ export function WorkbenchApp() {
       const kind = result.collection;
       setDashboardUiPreferences((previous) => ({ ...previous,
         taskConsoleCollapsed: false,
-        ...(kind === "annual" ? { annualSectionOpen: true, longTaskSectionOpen: false, shoppingSectionOpen: false } : {}),
-        ...(kind === "shopping" ? { shoppingSectionOpen: true, annualSectionOpen: false, longTaskSectionOpen: false } : {}),
-        ...(kind === "project" ? { projectSectionOpen: true, routineCheckinSectionOpen: false, achievementSectionOpen: false, footprintSectionOpen: false, expandedProjects: [...new Set([...previous.expandedProjects, result.id])] } : {}),
-        ...(result.id === ROUTINE_CHECKIN_PROJECT_ID ? { projectSectionOpen: false, routineCheckinSectionOpen: true, achievementSectionOpen: false, footprintSectionOpen: false } : {}),
+        ...dashboardPanelPreferences(result.id === ROUTINE_CHECKIN_PROJECT_ID ? "routine" : kind),
+        ...(kind === "project" && result.id !== ROUTINE_CHECKIN_PROJECT_ID
+          ? { expandedProjects: [...new Set([...previous.expandedProjects, result.id])] }
+          : {}),
       }));
       setOpenCollectionRequest({ id: result.id, kind, token });
     } else if (result.log) {

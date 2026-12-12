@@ -74,6 +74,7 @@ describe("task console module layout", () => {
   it("restores valid saved IDs, removes duplicates and appends newly available modules", () => {
     expect(normalizeDashboardSectionOrder(["research", "followup", "execution", "boards", "research", null, "daily"])).toEqual(["research", "daily", ...defaultDashboardSectionOrder.filter((id) => id !== "research" && id !== "daily")]);
     expect(normalizeDashboardSectionOrder(null)).toEqual(defaultDashboardSectionOrder);
+    expect(normalizeDashboardSectionOrder(["utilities", "daily", "taskLists", "research"])).toEqual(["taskLists", "daily", "research"]);
     expect(moveDashboardSection(defaultDashboardSectionOrder, "research", "daily")[0]).toBe("research");
   });
 
@@ -91,7 +92,7 @@ describe("task console module layout", () => {
   it("supports keyboard movement and restores the default layout", () => {
     render(<Console />);
     fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "拖动排序：任务与清单" }), { key: "ArrowUp" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "拖动排序：任务与项目" }), { key: "ArrowUp" });
     expect(visibleOrder()).toEqual(["daily", "taskLists", "research"]);
     fireEvent.click(screen.getByRole("button", { name: "恢复默认模块顺序" }));
     expect(visibleOrder()).toEqual(["daily", "research", "taskLists"]);

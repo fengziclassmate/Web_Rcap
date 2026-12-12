@@ -186,9 +186,10 @@ describe("normalizers", () => {
     });
   });
 
-  it("restores selected panels and collapses legacy all-open rows", () => {
+  it("restores one panel and collapses legacy all-open rows", () => {
     const selected = normalizeDashboardUiPreferences({ annualSectionOpen: true, footprintSectionOpen: true });
-    expect(normalizeDashboardUiPreferences(JSON.parse(JSON.stringify(selected)))).toMatchObject({ annualSectionOpen: true, longTaskSectionOpen: false, shoppingSectionOpen: false, footprintSectionOpen: true, projectSectionOpen: false, routineCheckinSectionOpen: false, achievementSectionOpen: false });
+    expect(normalizeDashboardUiPreferences(JSON.parse(JSON.stringify(selected)))).toMatchObject({ annualSectionOpen: true, longTaskSectionOpen: false, shoppingSectionOpen: false, footprintSectionOpen: false, projectSectionOpen: false, routineCheckinSectionOpen: false, achievementSectionOpen: false });
+    expect(normalizeDashboardUiPreferences({ projectSectionOpen: true })).toMatchObject({ longTaskSectionOpen: false, projectSectionOpen: true });
     expect(normalizeDashboardUiPreferences({ annualSectionOpen: true, longTaskSectionOpen: true, shoppingSectionOpen: true, projectSectionOpen: true, routineCheckinSectionOpen: true, achievementSectionOpen: true, footprintSectionOpen: true })).toMatchObject({ annualSectionOpen: false, longTaskSectionOpen: false, shoppingSectionOpen: false, projectSectionOpen: false, routineCheckinSectionOpen: false, achievementSectionOpen: false, footprintSectionOpen: false });
   });
 

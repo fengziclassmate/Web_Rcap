@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { format, isSameDay } from "date-fns";
-import { ArrowUpRight, CalendarDays, Check, ChevronDown, ChevronUp, Clock3, GripHorizontal, ListTodo, RotateCcw, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Clock3, GripVertical, RotateCcw, X } from "lucide-react";
 import { UpNextCard } from "@/components/schedule/up-next-card";
 import { formatMinutes } from "@/lib/date-utils";
 import { eventTimingsInRange, nextEventTiming, remainingScheduleMinutes } from "@/lib/event-timing";
@@ -11,9 +11,9 @@ import { clampFloatingPosition, normalizeFloatingSettings, type FloatingCardSett
 import type { DashboardUiPreferences, LongTask, ScheduleEvent } from "@/lib/types";
 
 const views = [
-  { value: "next", label: "接下来", icon: Clock3 },
-  { value: "agenda", label: "今日日程", icon: CalendarDays },
-  { value: "tasks", label: "今日待办", icon: ListTodo },
+  { value: "next", label: "接下来" },
+  { value: "agenda", label: "今日日程" },
+  { value: "tasks", label: "今日待办" },
 ] as const;
 
 function visibleViewport() {
@@ -163,8 +163,8 @@ export function FloatingScheduleCard({ userId, events, tasks, preferences, onOpe
   }
 
   if (!settings) return null;
-  const current = views.find((view) => view.value === settings.view)!;
-  const summary = settings.view === "next" ? next?.event.title ?? "暂无待进行日程" : settings.view === "agenda" ? `今天 ${agenda.length} 项日程` : `${pending.length} 项待办 · 空闲 ${formatMinutes(remainingMinutes)}`;
+  const current = views.find((view) => view.value === settings.view);
+  const summary = settings.view === "next" ? next?.event.title ?? "暂无待进行日程" : settings.view === "agenda" ? `${agenda.length} 项日程` : `${pending.length} 项待办`;
   const stamp = (date: Date) => isSameDay(date, now) ? format(date, "HH:mm") : format(date, "M/d HH:mm");
 
   return createPortal(settings.hidden ? (
@@ -173,39 +173,57 @@ export function FloatingScheduleCard({ userId, events, tasks, preferences, onOpe
     <aside ref={panelRef} className={`floating-schedule-card ${dragging ? "is-dragging" : ""}`} aria-label="日程悬浮窗口" style={{ left: settings.x, top: settings.y }}>
       <header className="floating-card-header">
         <button type="button" className="floating-drag-handle" aria-label="拖动悬浮窗口" title="拖动移动；方向键微调，Home 恢复位置" onPointerDown={startDrag} onPointerMove={drag} onPointerUp={finishDrag} onPointerCancel={(event) => finishDrag(event, true)} onLostPointerCapture={finishDrag} onKeyDown={moveWithKeyboard}>
-          <GripHorizontal className="size-4 opacity-60" /><span>{current.label}</span>
+          <GripVertical aria-hidden="true" className="size-4 shrink-0" />
+          <span>{settings.collapsed ? current?.label : "日程速览"}</span>
         </button>
-        <div className="flex gap-0.5">
+        <div className="flex shrink-0">
           <button type="button" className="floating-icon-button" aria-label="重置悬浮窗口位置" title="恢复默认位置" onClick={resetPosition}><RotateCcw className="size-3.5" /></button>
           <button type="button" className="floating-icon-button" aria-label={settings.collapsed ? "展开悬浮窗口" : "收起悬浮窗口"} aria-expanded={!settings.collapsed} onClick={() => update({ collapsed: !settings.collapsed })}>{settings.collapsed ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}</button>
           <button type="button" className="floating-icon-button" aria-label="隐藏悬浮窗口" onClick={() => update({ hidden: true })}><X className="size-4" /></button>
         </div>
       </header>
-      {settings.collapsed ? <button type="button" className="floating-collapsed-summary" onClick={() => update({ collapsed: false })}>{summary}</button> : <>
+      {settings.collapsed ? <button type="button" className="floating-collapsed-summary" onClick={() => update({ collapsed: false })}>
+        <span>{summary}</span>
+        {settings.view === "tasks" && <span>剩余空闲 {formatMinutes(remainingMinutes)}</span>}
+      </button> : <>
         <div className="floating-view-switch" role="group" aria-label="悬浮窗口展示内容">
-          {views.map(({ value, label, icon: Icon }) => <button key={value} type="button" aria-pressed={settings.view === value} onClick={() => update({ view: value })}><Icon className="size-3.5" />{label}</button>)}
+          {views.map(({ value, label }) => <button key={value} type="button" aria-pressed={settings.view === value} onClick={() => update({ view: value })}>{label}</button>)}
         </div>
         <div className="floating-card-body">
           {settings.view === "next" && <UpNextCard next={next} now={now} onOpenEvent={onOpenEvent} />}
           {settings.view === "agenda" && <>
-            <p className="floating-section-caption">{format(now, "M月d日")}<span>{agenda.length} 项日程</span></p>
-            {agenda.length === 0 ? <div className="floating-empty"><CalendarDays className="size-7" /><p>今天还没有安排</p><span>可以留白，也可以开始新的计划</span></div> : <ul className="floating-agenda">
-              {agenda.map((item) => <li key={item.event.id} className={item.event.isCompleted || item.end <= now ? "is-finished" : ""}>
-                <button type="button" onClick={() => onOpenEvent(item.event)} className={item.start <= now && item.end > now && !item.event.isCompleted ? "is-current" : ""}>
-                  <span className="floating-agenda-time">{stamp(item.start)}<small>{stamp(item.end)}</small></span>
-                  <span className="min-w-0 flex-1"><span className="block break-words font-medium">{item.event.title}</span><small className="mt-1 block text-muted-foreground">{item.event.isCompleted ? "已完成" : item.end <= now ? "已结束" : item.start <= now ? "进行中" : item.event.category}</small></span>
-                  <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" />
-                </button>
-              </li>)}
+            <p className="floating-section-caption"><strong>{format(now, "M月d日")}</strong><span>{agenda.length} 项日程</span></p>
+            {agenda.length === 0 ? <p className="floating-empty">今天还没有安排</p> : <ul className="floating-list floating-agenda">
+              {agenda.map((item) => {
+                const status = item.event.isCompleted ? "已完成" : item.end <= now ? "已结束" : item.start <= now ? "进行中" : "";
+                return <li key={item.event.id}>
+                  <button type="button" onClick={() => onOpenEvent(item.event)} className={status === "进行中" ? "is-current" : ""}>
+                    <span className="floating-agenda-time"><time dateTime={item.start.toISOString()}>{stamp(item.start)}</time>{" "}<time dateTime={item.end.toISOString()}>{stamp(item.end)}</time></span>
+                    <span className="min-w-0"><span className="floating-row-title">{item.event.title}</span>{" "}<span className="floating-row-meta">{status || item.event.category}</span></span>
+                    <ArrowUpRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                  </button>
+                </li>;
+              })}
             </ul>}
           </>}
           {settings.view === "tasks" && <>
-            <div className="floating-capacity"><span>今日剩余空闲</span><strong>{formatMinutes(remainingMinutes)}</strong></div>
-            <p className="floating-section-caption">今日重点与日常任务<span>{pending.length} 项待办</span></p>
-            {pending.length === 0 ? <div className="floating-empty"><Check className="size-7" /><p>今天的待办已清空</p><span>给自己一点休息时间</span></div> : <ul className="floating-tasks">
+            <p className="floating-section-caption"><strong>{pending.length} 项待办</strong><span>剩余空闲 <b>{formatMinutes(remainingMinutes)}</b></span></p>
+            {pending.length === 0 ? <p className="floating-empty">今天的待办已清空</p> : <ul className="floating-list floating-tasks">
               {pending.map((task) => <li key={task.id}>
-                <input type="checkbox" checked={false} aria-label={`完成待办：${task.name}`} onChange={() => onToggleTask(task.id)} />
-                <button type="button" onClick={() => onOpenTask(task)}><span className="block break-words text-sm font-medium">{task.name}</span><span className="mt-1 block text-[11px] text-muted-foreground">{task.isTodayFocus ? "重点任务 · " : ""}{task.dueDate < today ? `逾期 · ${task.dueDate}` : task.dueDate === today ? "今天到期" : `${task.dueDate} 到期`}{task.plannedTime ? ` · ${task.plannedTime}` : ""}</span></button>
+                <label className="floating-task-check">
+                  <input type="checkbox" checked={false} aria-label={`完成待办：${task.name}`} onChange={() => onToggleTask(task.id)} />
+                </label>
+                <button type="button" onClick={() => onOpenTask(task)}>
+                  <span className="min-w-0">
+                    <span className="floating-row-title">{task.name}</span>{" "}
+                    <span className="floating-row-meta">
+                      {task.isTodayFocus && <><span className="floating-task-focus">重点任务</span>{" "}</>}
+                      <span>{task.dueDate < today ? `逾期 ${task.dueDate}` : task.dueDate === today ? "今天到期" : `${task.dueDate} 到期`}</span>
+                      {task.plannedTime && <>{" "}<span>{task.plannedTime}</span></>}
+                    </span>
+                  </span>
+                  <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                </button>
               </li>)}
             </ul>}
           </>}
